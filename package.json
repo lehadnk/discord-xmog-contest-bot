@@ -4,12 +4,14 @@
   "description": "The bot for handling xmog contests in discord",
   "main": "src/index.ts",
   "scripts": {
-    "test": "node_modules/.bin/ts-node test/startup.ts && node_modules/.bin/mocha --opts ./mocha.opts",
+    "test": "vitest run",
     "compile": "node_modules/typescript/bin/tsc --listEmittedFiles",
     "migrate": "node_modules/db-migrate/bin/db-migrate",
     "start": "node_modules/.bin/ts-node run.ts",
     "console": "node_modules/.bin/ts-node console.ts",
-    "site": "node_modules/.bin/ts-node site.ts"
+    "site": "node_modules/.bin/ts-node site.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:all": "npm run test && npm run test:integration"
   },
   "keywords": [
     "typescript",
@@ -29,13 +31,9 @@
   },
   "devDependencies": {
     "@types/chai": "^4.1.7",
-    "@types/mocha": "^2.2.48",
-    "@types/sinon": "^2.3.7",
-    "@types/sinon-chai": "^2.7.35",
     "chai": "^4.2.0",
-    "mocha": "^6.1.4",
-    "sinon": "^4.5.0",
-    "sinon-chai": "^2.14.0",
-    "ts-node": "^8.2.0"
+    "testcontainers": "^10.28.0",
+    "ts-node": "^8.2.0",
+    "vitest": "^2.1.9"
   }
 }

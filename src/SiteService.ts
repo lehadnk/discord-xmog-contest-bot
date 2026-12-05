@@ -1,5 +1,6 @@
 import {IDbAdapter} from "./IDbAdapter";
-import {createServer} from 'http';
+import {createServer, Server} from 'http';
+import {initSchema} from "./Schema";
 
 export default class SiteService {
 
@@ -50,10 +51,10 @@ export default class SiteService {
         res.end();
     }
 
-    async start() {
-        await this.initDb();
+    async start(): Promise<Server> {
+        await initSchema(this.db);
 
-        createServer(async (req, res) => {
+        const server = createServer(async (req, res) => {
             let urlChunks = req.url.split('/');
             if (urlChunks.length < 2) {
                 return this.notFoundError(res);
@@ -83,7 +84,7 @@ export default class SiteService {
                             "               JOIN (SELECT participant_id, count(id) as score\n" +
                             "                     FROM votes\n" +
                             "                     GROUP BY participant_id) ps ON ps.participant_id = v.participant_id\n" +
-                            "        WHERE votes_cnt < 2\n" +
+                            "        WHERE votes_cnt < 3\n" +
                             "        ORDER BY ps.score DESC\n" +
                             "    )\n" +
                             "    GROUP BY participant_id\n" +
@@ -123,7 +124,7 @@ export default class SiteService {
                             "               JOIN (SELECT participant_id, count(id) as score\n" +
                             "                     FROM votes\n" +
                             "                     GROUP BY participant_id) ps ON ps.participant_id = v.participant_id\n" +
-                            "        WHERE votes_cnt < 2\n" +
+                            "        WHERE votes_cnt < 3\n" +
                             "        ORDER BY ps.score DESC) dqv ON dqv.voter_discord_id = v.voter_discord_id\n" +
                             "WHERE participant_id = ?1" +
                             "ORDER BY disqualified", {
@@ -146,33 +147,7 @@ export default class SiteService {
         }).listen(process.env.API_PORT || 9000);
 
         console.log('Website API is up, listening...');
-    }
 
-    private async initDb() {
-        try {
-            await this.db.run("CREATE TABLE participants\n" +
-                "(\n" +
-                "    id INTEGER PRIMARY KEY AUTOINCREMENT,\n" +
-                "    name VARCHAR NOT NULL,\n" +
-                "    realm VARCHAR NOT NULL,\n" +
-                "    realmNormalized VARCHAR NOT NULL,\n" +
-                "    imageUrl VARCHAR NOT NULL,\n" +
-                "    discordUserId VARCHAR NOT NULL,\n" +
-                "    isBanned BOOLEAN NOT NULL DEFAULT(0),\n" +
-                "    CONSTRAINT uq_discordUSerId UNIQUE (discordUserId)\n" +
-                ");");
-        } catch (e) {} finally {}
-
-        try {
-            await this.db.run("CREATE TABLE votes\n" +
-                "(\n" +
-                "    id INTEGER PRIMARY KEY AUTOINCREMENT,\n" +
-                "    participant_id INTEGER REFERENCES participants(id) NOT NULL,\n" +
-                "    voter_discord_id VARCHAR NOT NULL,\n" +
-                "    voter_discord_name VARCHAR NOT NULL,\n" +
-                "    voter_created_at VARCHAR NOT NULL,\n" +
-                "    CONSTRAINT uq_voter_participant UNIQUE (participant_id, voter_discord_id)\n" +
-                ");");
-        } catch (e) {} finally {}
+        return server;
     }
 }

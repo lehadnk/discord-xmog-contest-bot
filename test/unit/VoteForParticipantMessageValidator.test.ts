@@ -1,7 +1,6 @@
-import {expect} from "chai";
-import {VoteForParticipantMessageValidator} from "../src/Validators/VoteForParticipantMessageValidator";
-import {DiscordMessage} from "../src/DTO/DiscordMessage";
-import {DiscordAttachment} from "../src/DTO/DiscordAttachment";
+import {VoteForParticipantMessageValidator} from "../../src/Validators/VoteForParticipantMessageValidator";
+import {DiscordMessage} from "../../src/DTO/DiscordMessage";
+import {DiscordAttachment} from "../../src/DTO/DiscordAttachment";
 
 describe('Tests VoteForParticipantMessageValidator', () => {
     it('should validate correct message', () => {

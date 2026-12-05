@@ -1,19 +1,16 @@
-import {expect} from "chai";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "../src/SqliteDbAdapter";
-import {ParticipantRepository} from "../src/Repositories/ParticipantRepository";
-import {VoteRepository} from "../src/Repositories/VoteRepository";
-import {ContestService} from "../src/ContestService";
-import {AddParticipantRequest} from "../src/DTO/Requests/AddParticipantRequest";
-import {VoteForParticipantRequest} from "../src/DTO/Requests/VoteForParticipantRequest";
-import {ContestSettings} from "../src/DTO/ContestSettings";
+import {createTestDb} from "../helpers/db";
+import {ParticipantRepository} from "../../src/Repositories/ParticipantRepository";
+import {VoteRepository} from "../../src/Repositories/VoteRepository";
+import {ContestService} from "../../src/ContestService";
+import {AddParticipantRequest} from "../../src/DTO/Requests/AddParticipantRequest";
+import {VoteForParticipantRequest} from "../../src/DTO/Requests/VoteForParticipantRequest";
+import {ContestSettings} from "../../src/DTO/ContestSettings";
 
-let db = new Database('./db/test-db.db3');
-let adapter = new SqliteDbAdapter(db);
+const {adapter} = await createTestDb();
 let participantRepository = new ParticipantRepository(adapter);
 let votesRepository = new VoteRepository(adapter);
 let time = Date.now();
-let contestSettings = new ContestSettings(time - 1000, time + 2000, time - 500);
+let contestSettings = new ContestSettings(time - 1000, time + 3_600_000, time - 500);
 let contestService = new ContestService(participantRepository, votesRepository, contestSettings);
 
 describe('Test Participant Repository', () => {
@@ -208,5 +205,75 @@ describe('Test Participant Repository', () => {
         );
 
         expect(result.isSuccess).to.be.false;
+    });
+});
+import {ParticipantRepository as PR2} from "../../src/Repositories/ParticipantRepository";
+import {VoteRepository as VR2} from "../../src/Repositories/VoteRepository";
+
+describe('ContestService: timeline', () => {
+    const DAY = 86_400_000;
+
+    async function fresh(settings: ContestSettings) {
+        const {adapter} = await createTestDb();
+        return new ContestService(new PR2(adapter), new VR2(adapter), settings);
+    }
+
+    const apply = (name = 'Нейшира', discordId = '1', createdAt = '') =>
+        new AddParticipantRequest(name, 'Азурегос', 'http://x/1.jpg', discordId, createdAt);
+    const vote = (voter = '2') => new VoteForParticipantRequest(voter, 'Нейшира', 'Азурегос', 'voter', '');
+
+    afterEach(() => vi.useRealTimers());
+
+    it('follows the real 2026 schedule: closed -> applications -> voting -> finished', async () => {
+        const start = Date.parse('2026-12-06T21:00:00+03:00');
+        const voting = Date.parse('2026-12-20T21:00:00+03:00');
+        const end = Date.parse('2026-12-27T23:59:59+03:00');
+        const service = await fresh(new ContestSettings(start, end, voting));
+        vi.useFakeTimers();
+
+        vi.setSystemTime(start - 1000);
+        expect((await service.handleAddParticipantRequest(apply())).isSuccess).toBe(false);
+
+        vi.setSystemTime(start + 1000);
+        expect((await service.handleAddParticipantRequest(apply())).isSuccess).toBe(true);
+
+        // voting is not open yet during the application phase
+        vi.setSystemTime(voting - 1000);
+        const early = await service.handleVoteForParticipantRequest(vote());
+        expect(early.isSuccess).toBe(false);
+        expect(early.messageResponse).toContain('Голосование еще не началось');
+        expect(early.messageResponse).toContain('(МСК)');
+        expect(early.messageResponse).not.toContain('блокиров');
+
+        vi.setSystemTime(voting + 1000);
+        expect((await service.handleVoteForParticipantRequest(vote())).isSuccess).toBe(true);
+
+        // late applications are still accepted while voting is running
+        expect((await service.handleAddParticipantRequest(apply('Опоздавший', '3'))).isSuccess).toBe(true);
+
+        vi.setSystemTime(end + 1000);
+        expect((await service.handleVoteForParticipantRequest(vote('4'))).isSuccess).toBe(false);
+        expect((await service.handleAddParticipantRequest(apply('Слишкомпоздно', '5'))).isSuccess).toBe(false);
+    });
+
+    it('sends accounts created after the contest started to the administrators', async () => {
+        const now = Date.now();
+        const service = await fresh(new ContestSettings(now - DAY, now + DAY, now - 1000));
+
+        const result = await service.handleAddParticipantRequest(apply('Нейшира', '1', new Date(now).toISOString()));
+
+        expect(result.isSuccess).toBe(false);
+        expect(result.messageResponse).toContain('администратор');
+    });
+
+    it('matches the voted realm regardless of case and spaces', async () => {
+        const now = Date.now();
+        const service = await fresh(new ContestSettings(now - DAY, now + DAY, now - 1000));
+        await service.handleAddParticipantRequest(new AddParticipantRequest('Нейшира', 'Пиратская Бухта', 'http://x', '1', ''));
+
+        const result = await service.handleVoteForParticipantRequest(
+            new VoteForParticipantRequest('2', 'Нейшира', 'пиратская бухта', 'voter', ''));
+
+        expect(result.isSuccess).toBe(true);
     });
 });

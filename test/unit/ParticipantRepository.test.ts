@@ -1,11 +1,8 @@
-import {expect} from "chai";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "../src/SqliteDbAdapter";
-import {Participant} from "../src/Models/Participant";
-import {ParticipantRepository} from "../src/Repositories/ParticipantRepository";
+import {createTestDb} from "../helpers/db";
+import {Participant} from "../../src/Models/Participant";
+import {ParticipantRepository} from "../../src/Repositories/ParticipantRepository";
 
-let db = new Database('./db/test-db.db3');
-let adapter = new SqliteDbAdapter(db);
+const {adapter} = await createTestDb();
 let repository = new ParticipantRepository(adapter);
 
 describe('Test Participant Repository', () => {

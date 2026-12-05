@@ -1,9 +1,6 @@
-import {expect} from "chai";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "../src/SqliteDbAdapter";
+import {createTestDb} from "../helpers/db";
 
-let db = new Database('./db/test-db.db3');
-let adapter = new SqliteDbAdapter(db);
+const {adapter} = await createTestDb(false);
 
 describe('Test SqliteDbAdapter', () => {
     it('creates a table', async () => {

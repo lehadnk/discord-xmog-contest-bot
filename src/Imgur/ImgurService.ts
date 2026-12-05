@@ -1,8 +1,10 @@
 export class ImgurService {
     private readonly imgurClientId;
+    private readonly apiUrl: string;
 
-    constructor() {
-        this.imgurClientId = process.env.IMGUR_CLIENT_ID;
+    constructor(clientId?: string, apiUrl?: string) {
+        this.imgurClientId = clientId || process.env.IMGUR_CLIENT_ID;
+        this.apiUrl = apiUrl || process.env.IMGUR_API_URL || "https://api.imgur.com";
     }
 
     public async uploadImageToImgur(temporaryImageUrl: string): Promise<string> {
@@ -10,7 +12,7 @@ export class ImgurService {
             "image": temporaryImageUrl
         })
 
-        let result = await fetch("https://api.imgur.com/3/image", {
+        let result = await fetch(`${this.apiUrl}/3/image`, {
             method: 'POST',
             headers: {
                 "Authorization": `Client-ID ${this.imgurClientId}`,

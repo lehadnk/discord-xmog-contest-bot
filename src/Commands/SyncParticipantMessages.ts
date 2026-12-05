@@ -58,7 +58,7 @@ export default class SyncParticipantMessages extends AbstractCommand {
         // channel.send("test?");
 
         let msgBucket = await this.fetchChannelMessages(channel, null);
-        msgBucket = msgBucket.filter(msg => msg.createdAt.getFullYear() == 2024); // these warlocks...
+        msgBucket = msgBucket.filter(msg => msg.createdAt.getFullYear() == new Date().getFullYear()); // these warlocks...
 
         return msgBucket;
 

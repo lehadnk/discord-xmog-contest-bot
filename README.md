@@ -70,5 +70,16 @@ Participants API endpoint: http://localhost:9000/participants
 (there are few more)
 
 # Tests
-`npm run test`
-DB-related tests are failing, not sure how to fix. Migrations do not work and prod db is initialized directly from the code.
+Node 20 (`nvm use`, see `.nvmrc`), [Vitest](https://vitest.dev) + testcontainers.
+
+```
+npm run test              # unit tests, in-memory SQLite, no Docker (~1s)
+npm run test:integration  # needs a running Docker; starts a WireMock container as a fake Imgur
+npm run test:all
+```
+
+* `test/unit` - validators, ContestService (incl. the 2026 timeline), controller, DiscordService/SyncParticipantMessages
+  against fake discord.js objects, ImgurService with a stubbed `fetch`.
+* `test/integration` - the whole pipeline (Discord message -> controller -> Imgur over real HTTP -> SQLite file -> site API)
+  and ImgurService against the WireMock container. The first run pulls `wiremock/wiremock` and `testcontainers/ryuk`.
+* Imgur base url can be overridden with `IMGUR_API_URL` (used by the integration tests).

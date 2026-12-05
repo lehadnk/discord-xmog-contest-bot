@@ -64,7 +64,7 @@ export class DiscordService {
             let attachedImages: DiscordAttachment[] = [];
             msg.attachments.forEach(attachment => {
                 if (attachment.name.match(/\.(jpeg|jpg|gif|png)$/) != null) {
-                    attachedImages.push(new DiscordAttachment(attachment.url, attachment.filesize));
+                    attachedImages.push(new DiscordAttachment(attachment.url, attachment.size));
                 }
             });
 
