@@ -1,153 +1,156 @@
-import {DbAdapter} from "../database/db-adapter";
-import {createServer, Server} from 'http';
-import {initSchema} from "../database/schema";
+import {createServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import type {DbAdapter} from '../database/db-adapter';
+import type {ResultsRepository} from '../repositories/results-repository';
+import {logger} from '../logger';
 
-export default class SiteService {
+export interface SiteServiceOptions {
+    db: DbAdapter;
+    results: ResultsRepository;
+    /** 0 picks a free port (tests). */
+    port: number;
+    /** When false the API hides vote counts and voters until the winners are announced. */
+    isVotesPublic: boolean;
+}
 
-    private db: DbAdapter;
+interface Reply {
+    status: number;
+    body: unknown;
+}
 
-    constructor(db: DbAdapter) {
-        this.db = db;
-    }
+const NOT_FOUND: Reply = {status: 404, body: {error: true, errorMessage: 'Not found'}};
+const BAD_REQUEST: Reply = {status: 400, body: {error: true, errorMessage: 'Bad request'}};
 
-    notFoundError(res) {
-        res.writeHead(404, {'Content-Type': 'text/html'});
-        res.end();
-    }
+const ok = (data: unknown): Reply => ({status: 200, body: {error: false, errorMessage: null, data}});
 
-    badRequestError(res) {
-        res.writeHead(400, {'Content-Type': 'text/html'});
-        res.end();
-    }
+export class SiteService {
+    private server: Server | undefined;
 
-    jsonSuccessResponse(res, data) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Request-Method', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET');
-        res.setHeader('Access-Control-Allow-Headers', '*');
-        res.writeHead(200, {'Content-Type': 'application/json'});
+    constructor(private readonly options: SiteServiceOptions) {}
 
-        let responseData = {
-            error: false,
-            errorMessage: null,
-            data: data
-        };
-        res.write(JSON.stringify(responseData));
-        res.end();
-    }
-
-    jsonErrorResponse(res, code, error) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Request-Method', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET');
-        res.setHeader('Access-Control-Allow-Headers', '*');
-        res.writeHead(code, {'Content-Type': 'application/json'});
-
-        let responseData = {
-            error: true,
-            errorMessage: error,
-        };
-        res.write(JSON.stringify(responseData));
-        res.end();
+    /** The port actually listened on. */
+    get port(): number {
+        if (!this.server) {
+            throw new Error('Site service is not started');
+        }
+        return (this.server.address() as AddressInfo).port;
     }
 
     async start(): Promise<Server> {
-        await initSchema(this.db);
+        const server = createServer((req, res) => {
+            this.handle(req, res).catch((error: unknown) => {
+                logger.error('Unhandled API error', error);
+                if (!res.headersSent) {
+                    this.send(res, {status: 500, body: {error: true, errorMessage: 'Internal server error'}});
+                }
+            });
+        });
 
-        const server = createServer(async (req, res) => {
-            let urlChunks = req.url.split('/');
-            if (urlChunks.length < 2) {
-                return this.notFoundError(res);
-            }
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(this.options.port, () => {
+                server.off('error', reject);
+                resolve();
+            });
+        });
 
-            let result: any;
-            switch(urlChunks[1]) {
-                case 'participants':
-                    result = await this.db
-                        .all("SELECT p.*, IFNULL(ps.score, 0) - IFNULL(wv.weird_votes, 0) as votes\n" +
-                            "FROM participants p\n" +
-                            "LEFT JOIN (\n" +
-                            "  SELECT participant_id, count(id) as score\n" +
-                            "  FROM votes\n" +
-                            "  GROUP BY participant_id\n" +
-                            ") ps ON p.id = ps.participant_id\n" +
-                            "LEFT JOIN (\n" +
-                            "    SELECT participant_id, count(id) as weird_votes\n" +
-                            "    FROM votes WHERE voter_discord_id IN (\n" +
-                            "       SELECT v.voter_discord_id\n" +
-                            "        FROM votes v\n" +
-                            "               JOIN participants p ON v.participant_id = p.id\n" +
-                            "               JOIN (SELECT voter_discord_id, count(id) as votes_cnt\n" +
-                            "                     FROM votes\n" +
-                            "                     GROUP BY voter_discord_id) vc\n" +
-                            "                 ON v.voter_discord_id = vc.voter_discord_id\n" +
-                            "               JOIN (SELECT participant_id, count(id) as score\n" +
-                            "                     FROM votes\n" +
-                            "                     GROUP BY participant_id) ps ON ps.participant_id = v.participant_id\n" +
-                            "        WHERE votes_cnt < 3\n" +
-                            "        ORDER BY ps.score DESC\n" +
-                            "    )\n" +
-                            "    GROUP BY participant_id\n" +
-                            ") as wv ON p.id = wv.participant_id\n" +
-                            "WHERE p.isBanned = 0\n" +
-                            "GROUP BY p.name, p.realm\n" +
-                            "ORDER BY votes DESC");
-
-                    if (process.env.IS_VOTES_PUBLIC !== 'true') {
-                        result.forEach(resultItem => {
-                            resultItem['votes'] = null;
-                        })
-                    }
-
-                    return this.jsonSuccessResponse(res, result);
-                case 'participant':
-                    if (urlChunks.length < 3) {
-                        return this.badRequestError(res);
-                    }
-
-                    if (process.env.IS_VOTES_PUBLIC !== 'true') {
-                        return this.badRequestError(res);
-                    }
-
-                    let participantId = urlChunks[2];
-
-                    result = await this.db
-                        .all("SELECT v.voter_discord_name, CASE WHEN dqv.voter_discord_id IS NULL THEN 0 ELSE 1 END as disqualified\n" +
-                            "FROM votes v\n" +
-                            "LEFT JOIN (SELECT DISTINCT v.voter_discord_id\n" +
-                            "        FROM votes v\n" +
-                            "               JOIN participants p ON v.participant_id = p.id\n" +
-                            "               JOIN (SELECT voter_discord_id, count(id) as votes_cnt\n" +
-                            "                     FROM votes\n" +
-                            "                     GROUP BY voter_discord_id) vc\n" +
-                            "                 ON v.voter_discord_id = vc.voter_discord_id\n" +
-                            "               JOIN (SELECT participant_id, count(id) as score\n" +
-                            "                     FROM votes\n" +
-                            "                     GROUP BY participant_id) ps ON ps.participant_id = v.participant_id\n" +
-                            "        WHERE votes_cnt < 3\n" +
-                            "        ORDER BY ps.score DESC) dqv ON dqv.voter_discord_id = v.voter_discord_id\n" +
-                            "WHERE participant_id = ?1" +
-                            "ORDER BY disqualified", {
-                            1: participantId,
-                        });
-
-                    return this.jsonSuccessResponse(res, result);
-                case 'voters':
-                    return this.jsonSuccessResponse(res, {});
-                case 'voter':
-
-                    if (urlChunks.length < 3) {
-                        return this.badRequestError(res);
-                    }
-
-                    let voterId = urlChunks[2];
-
-                    return this.jsonSuccessResponse(res, {});
-            }
-        }).listen(process.env.API_PORT || 9000);
-
-        console.log('Website API is up, listening...');
-
+        this.server = server;
+        logger.info(`Website API is up, listening on :${String(this.port)}`);
         return server;
+    }
+
+    async stop(): Promise<void> {
+        const server = this.server;
+        this.server = undefined;
+        if (!server) {
+            return;
+        }
+        await new Promise<void>((resolve, reject) => {
+            server.close((error) => {
+                if (error) {
+                    reject(error);
+                } else {
+                    resolve();
+                }
+            });
+            server.closeIdleConnections();
+        });
+    }
+
+    private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+        if (req.method === 'OPTIONS') {
+            this.send(res, {status: 204, body: undefined});
+            return;
+        }
+
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            this.send(res, {status: 405, body: {error: true, errorMessage: 'Method not allowed'}});
+            return;
+        }
+
+        const segments = new URL(req.url ?? '/', 'http://localhost').pathname.split('/').filter(Boolean);
+        this.send(res, await this.route(segments));
+    }
+
+    private async route(segments: string[]): Promise<Reply> {
+        const [resource, id, ...rest] = segments;
+        if (rest.length > 0) {
+            return NOT_FOUND;
+        }
+
+        if (resource === undefined) {
+            return NOT_FOUND;
+        }
+
+        switch (resource) {
+            case 'health':
+                await this.options.db.value('SELECT 1');
+                return ok({status: 'ok'});
+            case 'participants':
+                return ok(await this.participants());
+            case 'participant':
+                return this.participantVoters(id);
+            default:
+                return NOT_FOUND;
+        }
+    }
+
+    private async participants(): Promise<unknown[]> {
+        const ranking = await this.options.results.getRanking();
+        // Exactly what the website needs: no Discord ids or moderation flags leave the server.
+        return ranking.map((participant) => ({
+            id: participant.id,
+            name: participant.name,
+            realm: participant.realm,
+            imageUrl: participant.imageUrl,
+            votes: this.options.isVotesPublic ? participant.votes : null,
+        }));
+    }
+
+    private async participantVoters(id: string | undefined): Promise<Reply> {
+        if (!this.options.isVotesPublic || id === undefined || !/^\d+$/.test(id)) {
+            return BAD_REQUEST;
+        }
+
+        const voters = await this.options.results.getVoters(Number(id));
+        return ok(
+            voters.map((voter) => ({
+                voter_discord_name: voter.voterName,
+                disqualified: voter.isDisqualified ? 1 : 0,
+            })),
+        );
+    }
+
+    private send(res: ServerResponse, reply: Reply): void {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', '*');
+
+        if (reply.body === undefined) {
+            res.writeHead(reply.status).end();
+            return;
+        }
+
+        res.writeHead(reply.status, {'Content-Type': 'application/json'}).end(JSON.stringify(reply.body));
     }
 }

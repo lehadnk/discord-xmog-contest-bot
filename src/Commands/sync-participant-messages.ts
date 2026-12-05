@@ -1,140 +1,115 @@
-import {default as Command} from "./command";
-import AbstractCommand from "./abstract-command";
-import {Participant} from "../models/participant";
-import {Guild, TextChannel, Message, Collection, MessageEmbed, MessageActionRow, MessageButton} from 'discord.js';
-import {getClassColor, normalizeRealmName} from "../helpers/chat-message-helpers";
+import {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ChannelType,
+    EmbedBuilder,
+    type Client,
+    type Collection,
+    type Message,
+    type TextChannel,
+} from 'discord.js';
+import type {Command} from './command';
+import type {Participant} from '../models/participant';
+import type {ParticipantRepository} from '../repositories/participant-repository';
+import {getClassColor, normalizeRealmName} from '../helpers/chat-message-helpers';
+import {logger} from '../logger';
 
-export default class SyncParticipantMessages extends AbstractCommand {
-    name: string = 'sync-messages';
+const PAGE_SIZE = 100;
 
+export interface SyncParticipantMessagesDependencies {
+    participantRepository: ParticipantRepository;
+    discordClient: Client;
+    channelName: string;
+}
 
-    async run(args: string[], channelId: string) {
-        let participants = await this.participantRepository.getAllParticipants();
-        let guildChannels: Map<string, TextChannel> = new Map<string, TextChannel>();
-        let msgBuckets: Map<string, Collection<string, Message>> = new Map<string, Collection<string, Message>>();
+/** Re-posts every participant that is missing from the contest channel of a server (e.g. a newly added server). */
+export class SyncParticipantMessages implements Command {
+    readonly name = 'sync-messages';
 
-        let guilds = Array.from(this.discordClient.guilds.cache.values());
-        let keys = Object.keys(guilds);
-        for (let k in keys) {
-            let guild = guilds[k];
-            console.log('Reading ' + guild.name + ' messages... ' + guild.id);
-            // const channels = guild.channels.cache;
-            let channel = guild.channels.cache.find(c => c.name == process.env.CONTEST_CHANNEL_NAME && c.type == "GUILD_TEXT") as TextChannel;
+    constructor(private readonly deps: SyncParticipantMessagesDependencies) {}
+
+    async run(_args: readonly string[], channelId?: string | null): Promise<void> {
+        const participants = await this.deps.participantRepository.getAllParticipants();
+
+        for (const guild of this.deps.discordClient.guilds.cache.values()) {
+            const channel = guild.channels.cache.find(
+                (c): c is TextChannel => c.name === this.deps.channelName && c.type === ChannelType.GuildText,
+            );
             if (!channel) {
-                console.log('Channel ' + guild.name + ' not found');
+                logger.info(`Channel ${this.deps.channelName} not found in ${guild.name}`);
                 continue;
             }
 
-            if (!channelId || channel.id == channelId) {
-                guildChannels.set(guild.id, channel);
+            if (channelId && channel.id !== channelId) {
+                continue;
+            }
 
-                let messages = await this.fetchServerMessages(guild, channel);
-                if (messages != undefined) {
-                    msgBuckets.set(guild.id, messages);
-                    console.log('Adding ' + guild.name + ' posts...');
+            logger.info(`Reading ${guild.name} (${guild.id}) messages...`);
+            const posts = await this.fetchPostsOfThisYear(channel);
+
+            for (const participant of participants) {
+                const isPosted = posts.some((post) => this.isParticipantPost(post, participant));
+                if (!isPosted) {
+                    logger.info(`${participant.name} - ${participant.realm} is not synced with ${guild.id}`);
+                    await this.postParticipant(participant, guild.id, channel);
                 }
             }
         }
-
-        // let channel = this.guildChannels.get(guildId);
-        msgBuckets.forEach((bucket, guildId) => {
-            // let channel = guildChannels.get(guildId);
-            let guild= this.discordClient.guilds.cache.get(guildId)
-            let channel = guild.channels.cache.find(c => c.name == process.env.CONTEST_CHANNEL_NAME && c.type == "GUILD_TEXT");
-
-            participants.forEach(participant => {
-                let participantPosts = bucket.filter(msg => this.isParticipantPost(msg, participant.name, participant.realm));
-                if (participantPosts.size == 0) {
-                    this.syncParticipantMessage(participant, guildId, channel);
-                    console.log(participant.name + ' - ' + participant.realm + " is not synced with " + guildId);
-                }
-            });
-        });
     }
 
-    private async fetchServerMessages(guild: Guild, channel): Promise<Collection<string, Message>> {
-        // @ts-ignore
-        console.log('fetchChannelMessages for ' + guild.name + ' in channel ' + channel.id);
-        // channel.send("test?");
+    private async fetchPostsOfThisYear(channel: TextChannel): Promise<Message[]> {
+        const posts: Message[] = [];
+        let before: string | undefined;
 
-        let msgBucket = await this.fetchChannelMessages(channel, null);
-        msgBucket = msgBucket.filter(msg => msg.createdAt.getFullYear() == new Date().getFullYear()); // these warlocks...
-
-        return msgBucket;
-
-    }
-
-    private async fetchChannelMessages(channel: TextChannel, before: string): Promise<Collection<string, Message>> {
-        let request = {limit: 100};
-        if (before != null) {
-            request['before'] = before;
-        }
-        let messages = await channel.messages.fetch(request);
-        console.log(`messages received for channel (${messages.size})`);
-        let lastMessageId = messages.last() ? messages.last().id : null;
-
-        let result = messages;
-        if (messages.size == 100) {
-            let messages2 = await this.fetchChannelMessages(channel, lastMessageId);
-            result = result.concat(messages2);
-        }
-
-        return result;
-    }
-
-    private isParticipantPost(msg: Message, participantName: string, participantRealm: string): boolean {
-        let isEmbed = msg.embeds.length > 0;
-        let firstRow: string;
-        if (isEmbed) {
-            let embed = msg.embeds[0];
-            firstRow = embed.description;
-        } else {
-            firstRow = msg.content;
-        }
-
-        let chunks = firstRow.split('\n');
-        if (chunks.length == 0) {
-            return false;
-        }
-
-        // We're removing the command argument first
-        let characterFields = chunks[0].split('-');
-        if (characterFields.length != 2) {
-            return false;
-        }
-
-        let characterName = characterFields[0].trim();
-        let characterRealm = characterFields[1].trim();
-
-        let check = characterName == participantName && normalizeRealmName(characterRealm) === normalizeRealmName(participantRealm);
-        if (!check) {
-            let b = 0;
-        }
-
-        return characterName == participantName && normalizeRealmName(characterRealm) === normalizeRealmName(participantRealm);
-    }
-
-    private syncParticipantMessage(participant: Participant, guildId: string, channel)
-    {
-        const embed = new MessageEmbed()
-            .setDescription(participant.name + ' - ' + participant.realm)
-            .setColor(getClassColor(guildId));
-        embed.setImage(participant.imageUrl);
-
-        let row = new MessageActionRow()
-            .addComponents(
-                new MessageButton()
-                    .setCustomId(`VOTE__${participant.name}__${participant.realm}`)
-                    .setLabel('Голосовать')
-                    .setStyle('PRIMARY')
-                // .setDisabled(true)
+        for (;;) {
+            const page: Collection<string, Message> = await channel.messages.fetch(
+                before ? {limit: PAGE_SIZE, before} : {limit: PAGE_SIZE},
             );
-
-        let payload = {embeds: [embed]};
-        if (row !== null) {
-            payload["components"] = [row]
+            posts.push(...page.values());
+            const last = page.last();
+            if (page.size < PAGE_SIZE || !last) {
+                break;
+            }
+            before = last.id;
         }
 
-        channel.send(payload).catch(r => console.error("Unable to sync message to " + guildId + ": " + r));
+        // The channel keeps previous contests' posts: only this year's count.
+        const year = new Date().getFullYear();
+        return posts.filter((post) => post.createdAt.getFullYear() === year);
+    }
+
+    private isParticipantPost(post: Message, participant: Participant): boolean {
+        const text = post.embeds[0] ? post.embeds[0].description : post.content;
+        const firstLine = (text ?? '').split('\n')[0] ?? '';
+        const characterFields = firstLine.split('-');
+        if (characterFields.length !== 2) {
+            return false;
+        }
+
+        const name = (characterFields[0] ?? '').trim();
+        const realm = (characterFields[1] ?? '').trim();
+        return name === participant.name && normalizeRealmName(realm) === normalizeRealmName(participant.realm);
+    }
+
+    private async postParticipant(participant: Participant, guildId: string, channel: TextChannel): Promise<void> {
+        const embed = new EmbedBuilder()
+            .setDescription(`${participant.name} - ${participant.realm}`)
+            .setColor(getClassColor(guildId))
+            .setImage(participant.imageUrl);
+
+        const voteButton = new ButtonBuilder()
+            .setCustomId(`VOTE__${participant.name}__${participant.realm}`)
+            .setLabel('Голосовать')
+            .setStyle(ButtonStyle.Primary);
+
+        try {
+            await channel.send({
+                embeds: [embed],
+                components: [new ActionRowBuilder<ButtonBuilder>().addComponents(voteButton)],
+            });
+        } catch (error) {
+            logger.error(`Unable to sync message to ${guildId}`, error);
+        }
     }
 }

@@ -1,4 +1,4 @@
-import {Vote} from "../models/vote";
+import type {Vote} from '../models/vote';
 
 export interface VoteRepository {
     addVote(vote: Vote): Promise<void>;

@@ -5,3 +5,5 @@ build/*
 .env
 db/*
 !db/blob.txt
+coverage
+.DS_Store

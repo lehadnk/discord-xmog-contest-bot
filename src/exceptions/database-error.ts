@@ -1,15 +1,20 @@
 export enum DatabaseErrorCode {
-    ConstraintViolation = 0,
-    NoResult = 1,
-    Other = 2,
+    ConstraintViolation = 'CONSTRAINT_VIOLATION',
+    NoResult = 'NO_RESULT',
+    Other = 'OTHER',
 }
 
-export class DatabaseError {
-    private code: DatabaseErrorCode;
-    private text: string;
-
-    constructor(code: DatabaseErrorCode, text: string) {
-        this.code = code;
-        this.text = text;
+export class DatabaseError extends Error {
+    constructor(
+        readonly code: DatabaseErrorCode,
+        message: string,
+        options?: ErrorOptions,
+    ) {
+        super(message, options);
+        this.name = 'DatabaseError';
     }
+}
+
+export function isDatabaseError(error: unknown, code?: DatabaseErrorCode): error is DatabaseError {
+    return error instanceof DatabaseError && (code === undefined || error.code === code);
 }

@@ -1,10 +1,6 @@
-import {ParticipantRepository} from "../repositories/participant-repository";
-import {Client} from "discord.js";
+export interface Command {
+    readonly name: string;
 
-export default interface Command {
-    name: string;
-    participantRepository: ParticipantRepository;
-    discordClient: Client;
-
-    run(args: string[]);
+    /** @param channelId limit the command to this channel (null/undefined: every server) */
+    run(args: readonly string[], channelId?: string | null): Promise<void>;
 }

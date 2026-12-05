@@ -1,5 +1,5 @@
-import {ImgurMock, IMGUR_FAKE_LINK, IMGUR_TEST_CLIENT_ID} from "../helpers/imgurMock";
-import {ImgurService} from "../../src/services/imgur-service";
+import {ImgurMock, IMGUR_FAKE_LINK, IMGUR_TEST_CLIENT_ID} from '../helpers/imgurMock';
+import {ImgurService} from '../../src/services/imgur-service';
 
 let imgur: ImgurMock;
 
@@ -8,12 +8,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-    await imgur?.stop();
+    await imgur.stop();
 });
 
 beforeEach(async () => {
     await imgur.reset();
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 describe('ImgurService against a real HTTP server (WireMock container)', () => {
@@ -28,21 +29,21 @@ describe('ImgurService against a real HTTP server (WireMock container)', () => {
         expect(upload.headers.Authorization).toBe(`Client-ID ${IMGUR_TEST_CLIENT_ID}`);
     });
 
-    it('returns undefined when imgur rejects the client id', async () => {
+    it('returns null when imgur rejects the client id', async () => {
         const service = new ImgurService('wrong-id', imgur.url);
 
-        expect(await service.uploadImageToImgur('http://cdn/pic.png')).toBeUndefined();
+        expect(await service.uploadImageToImgur('http://cdn/pic.png')).toBeNull();
     });
 
-    it('returns undefined when imgur answers 429', async () => {
+    it('returns null when imgur answers 429', async () => {
         const service = new ImgurService(IMGUR_TEST_CLIENT_ID, imgur.url);
 
-        expect(await service.uploadImageToImgur('http://cdn/rate-limited.png')).toBeUndefined();
+        expect(await service.uploadImageToImgur('http://cdn/rate-limited.png')).toBeNull();
     });
 
-    it('returns undefined when imgur is unreachable', async () => {
+    it('returns null when imgur is unreachable', async () => {
         const service = new ImgurService(IMGUR_TEST_CLIENT_ID, 'http://127.0.0.1:1');
 
-        expect(await service.uploadImageToImgur('http://cdn/pic.png')).toBeUndefined();
+        expect(await service.uploadImageToImgur('http://cdn/pic.png')).toBeNull();
     });
 });

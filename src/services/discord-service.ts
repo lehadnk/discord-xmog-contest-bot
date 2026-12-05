@@ -1,148 +1,164 @@
-import {Client, MessageActionRow, MessageButton, MessageEmbed} from 'discord.js';
-import {DiscordMessage} from "../dto/discord-message";
-import {DiscordController} from "../controllers/discord-controller";
-import {ContestService} from "./contest-service";
-import {getClassColor, getMsgAuthorName} from "../helpers/chat-message-helpers";
-import {DiscordAttachment} from "../dto/discord-attachment";
-import {DiscordControllerResponse} from "../dto/discord-controller-response";
-import {VoteForParticipantRequest} from "../dto/requests/vote-for-participant-request";
-import SyncParticipantMessages from "../commands/sync-participant-messages";
+import {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    EmbedBuilder,
+    Events,
+    MessageFlags,
+    type Client,
+    type Interaction,
+    type Message,
+} from 'discord.js';
+import type {DiscordController} from '../controllers/discord-controller';
+import {DiscordAttachment} from '../dto/discord-attachment';
+import {DiscordMessage} from '../dto/discord-message';
+import type {DiscordControllerResponse} from '../dto/discord-controller-response';
+import {VoteForParticipantRequest} from '../dto/requests/vote-for-participant-request';
+import {getClassColor, getMsgAuthorName} from '../helpers/chat-message-helpers';
+import {logger} from '../logger';
+
+const VOTE_BUTTON_PREFIX = 'VOTE__';
+const IMAGE_FILE = /\.(jpe?g|gif|png)$/i;
+
+export interface DiscordServiceOptions {
+    controller: DiscordController;
+    client: Client;
+    token: string;
+    contestChannelName: string;
+    /** How long bot replies and removed originals stay in the channel. */
+    messageLifeTimeMs: number;
+}
 
 export class DiscordService {
-    private readonly discordClient;
-    private readonly token: string;
-    private readonly controller: DiscordController;
-    private readonly contestChannel: string;
-    private readonly messageLifeTime: number;
-
-    constructor(contestService: ContestService, controller: DiscordController, discordClient: Client, token: string, contestChannel: string) {
-        this.discordClient = discordClient;
-        this.token = token;
-        this.contestChannel = contestChannel;
-        // It's not injectable, since DiscordService logic is highly couped with DiscordController
-        this.controller = controller;
-        this.messageLifeTime = process.env.MESSAGE_LIFE_SPAN != undefined ? parseInt(process.env.MESSAGE_LIFE_SPAN) : 10000;
-        this.setupHandlers();
+    constructor(private readonly options: DiscordServiceOptions) {
+        const {client} = options;
+        client.on(Events.InteractionCreate, (interaction) => {
+            this.onInteraction(interaction).catch((error: unknown) => {
+                logger.error('Interaction handler failed', error);
+            });
+        });
+        client.on(Events.MessageCreate, (message) => {
+            this.onMessage(message).catch((error: unknown) => {
+                logger.error('Message handler failed', error);
+            });
+        });
     }
 
-    private setupHandlers() {
-        this.discordClient.on('interactionCreate', interaction => {
-            if (!interaction.isButton()) {return;}
-            if (interaction.customId.startsWith("VOTE__")) {
-                let participantName = interaction.customId.split("__")[1];
-                let participantRealm = interaction.customId.split("__")[2];
-                let msg = new VoteForParticipantRequest(
-                    interaction.user.id,
-                    participantName,
-                    participantRealm,
-                    interaction.user.username,
-                    interaction.user.createdAt,
-                )
-                this.controller.handleVoteForParticipantRequest(msg).then(
-                    result => {
-                        if (result.responseMessage) {
-                            interaction.reply({ content: result.responseMessage, ephemeral: true })
-                            return;
-                        }
-                    }
-                )
-            } else {
-                interaction.reply({ content: "Ошибка", ephemeral: true })
-            }
-        });
+    async start(): Promise<void> {
+        await this.options.client.login(this.options.token);
+        logger.info('Bot is up!');
+    }
 
+    private async onInteraction(interaction: Interaction): Promise<void> {
+        if (!interaction.isButton()) {
+            return;
+        }
 
-        this.discordClient.on("messageCreate", msg => {
-            if (msg.channel.name != this.contestChannel) {
-                return;
-            }
+        const reply = (content: string) => interaction.reply({content, flags: MessageFlags.Ephemeral});
 
-            if (msg.author.bot) {
-                return;
-            }
+        if (!interaction.customId.startsWith(VOTE_BUTTON_PREFIX)) {
+            await reply('Ошибка');
+            return;
+        }
 
-            let attachedImages: DiscordAttachment[] = [];
-            msg.attachments.forEach(attachment => {
-                if (attachment.name.match(/\.(jpeg|jpg|gif|png)$/) != null) {
-                    attachedImages.push(new DiscordAttachment(attachment.url, attachment.size));
-                }
-            });
+        const [, characterName = '', characterRealm = ''] = interaction.customId.split('__');
+        const result = await this.options.controller.handleVoteForParticipantRequest(
+            new VoteForParticipantRequest(
+                interaction.user.id,
+                characterName,
+                characterRealm,
+                interaction.user.username,
+                interaction.user.createdAt,
+            ),
+        );
 
-            let parsedMessage = new DiscordMessage(
+        if (result.responseMessage) {
+            await reply(result.responseMessage);
+        }
+    }
+
+    private async onMessage(msg: Message): Promise<void> {
+        const {channel, guild} = msg;
+        if (!guild || !('name' in channel) || channel.name !== this.options.contestChannelName || msg.author.bot) {
+            return;
+        }
+
+        const images = [...msg.attachments.values()]
+            .filter((attachment) => IMAGE_FILE.test(attachment.name))
+            .map((attachment) => new DiscordAttachment(attachment.url, attachment.size));
+
+        const result = await this.options.controller.dispatch(
+            new DiscordMessage(
                 msg.author.id,
                 msg.author.createdAt,
                 getMsgAuthorName(msg),
-                msg.guild.id,
-                msg.channel.id,
+                guild.id,
+                channel.id,
                 msg.content,
-                attachedImages
-            );
+                images,
+            ),
+        );
 
-            this.controller
-                .dispatch(parsedMessage)
-                .then(result => {
-                    if (result.syncMessageData) {
-                        this.syncMessage(msg, result);
-                    }
-                    if (result.removeOriginalMessage) {
-                        setTimeout( () => {
-                            msg.delete().catch(reason => {
-                                console.error("Unable to delete message in server " + msg.guild.name + ", reason: " + reason);
-                            });
-                        }, this.messageLifeTime)
-                    }
-                    if (result.responseMessage) {
-                        msg.channel
-                            .send(result.responseMessage)
-                            .then(m => setTimeout(() => m.delete({ timeout: this.messageLifeTime }), this.messageLifeTime));
-                    }
-                });
-        });
-    }
-
-    private syncMessage(msg, controllerResponse: DiscordControllerResponse)
-    {
-        const embed = new MessageEmbed()
-            .setAuthor(getMsgAuthorName(msg), msg.author.displayAvatarURL())
-            .setDescription(msg.content)
-            .setColor(getClassColor(msg.guild.id));
-
-        if (msg.attachments.first() !== undefined) {
-            embed.setImage(controllerResponse.metadata.imageUrl ? controllerResponse.metadata.imageUrl: msg.attachments.first().url);
-            // embed.setImage(msg.attachments.first().url);
+        if (result.syncMessageData) {
+            await this.syncMessage(msg, result);
         }
 
-        this.discordClient.guilds.cache.forEach(function (guild) {
-            if (guild.id !== msg.guild.id || controllerResponse.removeOriginalMessage) {
-                const channels = guild.channels.cache
-                const channel = channels.find(c => c.name == msg.channel.name);
-                if (channel !== null && channel !== undefined) {
-                    let row = null;
-                    if (controllerResponse.metadata.newParticipantCharacterName) {
-                        row = new MessageActionRow()
-                            .addComponents(
-                                new MessageButton()
-                                    .setCustomId(`VOTE__${controllerResponse.metadata.newParticipantCharacterName}__${controllerResponse.metadata.newParticipantRealm}`)
-                                    .setLabel('Голосовать')
-                                    .setStyle('PRIMARY')
-                                    // .setDisabled(true)
-                            );
-                    }
-                    let payload = {embeds: [embed]};
-                    if (row !== null) {
-                        payload["components"] = [row]
-                    }
-                    channel.send(payload).catch(r => console.error("Unable to sync message to " + guild.name + ": " + r));
-                }
-            }
-        });
-    };
+        if (result.removeOriginalMessage) {
+            this.deleteLater(msg);
+        }
 
-    start() {
-        this.discordClient
-            .login(this.token)
-            .then(() => {
-                console.info('Bot is up!');
-            })
+        if (result.responseMessage && channel.isSendable()) {
+            const reply = await channel.send(result.responseMessage);
+            this.deleteLater(reply);
+        }
+    }
+
+    private deleteLater(msg: Message): void {
+        setTimeout(() => {
+            msg.delete().catch((error: unknown) => {
+                logger.error(`Unable to delete message ${msg.id}`, error);
+            });
+        }, this.options.messageLifeTimeMs);
+    }
+
+    /** Mirrors the message to the contest channel of every other server (and this one if the original is removed). */
+    private async syncMessage(msg: Message, response: DiscordControllerResponse): Promise<void> {
+        const embed = new EmbedBuilder()
+            .setAuthor({name: getMsgAuthorName(msg), iconURL: msg.author.displayAvatarURL()})
+            .setDescription(msg.content || null)
+            .setColor(getClassColor(msg.guild?.id ?? ''));
+
+        const attachment = msg.attachments.first();
+        if (attachment) {
+            embed.setImage(response.metadata.imageUrl ?? attachment.url);
+        }
+
+        const {newParticipantCharacterName: name, newParticipantRealm: realm} = response.metadata;
+        const components = name
+            ? [
+                  new ActionRowBuilder<ButtonBuilder>().addComponents(
+                      new ButtonBuilder()
+                          .setCustomId(`${VOTE_BUTTON_PREFIX}${name}__${realm ?? ''}`)
+                          .setLabel('Голосовать')
+                          .setStyle(ButtonStyle.Primary),
+                  ),
+              ]
+            : [];
+
+        const sends = [...this.options.client.guilds.cache.values()]
+            .filter((guild) => guild.id !== msg.guild?.id || response.removeOriginalMessage)
+            .map(async (guild) => {
+                const channel = guild.channels.cache.find((c) => c.name === this.options.contestChannelName);
+                if (!channel?.isSendable()) {
+                    return;
+                }
+                try {
+                    await channel.send({embeds: [embed], components});
+                } catch (error) {
+                    logger.error(`Unable to sync message to ${guild.name}`, error);
+                }
+            });
+
+        await Promise.all(sends);
     }
 }

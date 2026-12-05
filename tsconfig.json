@@ -1,16 +1,23 @@
 {
-  "compilerOptions": {
-    "alwaysStrict": true,
-    "module": "commonjs",
-    "target": "es2017",
-    "moduleResolution": "node",
-    "esModuleInterop": false,
-    "sourceMap": true,
-    "rootDir": "src",
-    "outDir": "build",
-    "skipLibCheck": true,
-    "types": ["node"]
-  },
-  "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "build"]
+    "compilerOptions": {
+        "target": "es2024",
+        "lib": ["es2024"],
+        "module": "preserve",
+        "moduleResolution": "bundler",
+        "types": ["node", "vitest/globals"],
+        "strict": true,
+        "noImplicitReturns": true,
+        "noUncheckedIndexedAccess": true,
+        "exactOptionalPropertyTypes": true,
+        "noFallthroughCasesInSwitch": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "noUncheckedSideEffectImports": true,
+        "forceConsistentCasingInFileNames": true,
+        "skipLibCheck": true,
+        "sourceMap": true,
+        "noEmit": true
+    },
+    "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "*.config.ts"],
+    "exclude": ["node_modules", "build"]
 }

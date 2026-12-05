@@ -1,34 +1,26 @@
-import * as commands from "../commands";
-import {ParticipantRepository} from "../repositories/participant-repository";
-import {Client} from "discord.js";
-import {Command} from "../commands";
-import {DbAdapter} from "../database/db-adapter";
-import * as process from "process";
+import type {Command} from '../commands/command';
+import {logger} from '../logger';
 
 export class CommandService {
+    private readonly commands: ReadonlyMap<string, Command>;
 
-    private commands: Map<string, Command>;
-
-    constructor(participantRepository: ParticipantRepository, discordClient: Client, db: DbAdapter) {
-        this.commands = new Map<string, Command>();
-        for (let commandsKey in commands) {
-            let object = new commands[commandsKey];
-            object.participantRepository = participantRepository;
-            object.discordClient = discordClient;
-            object.db = db;
-            this.commands.set(object.name, object);
-        }
+    constructor(commands: readonly Command[]) {
+        this.commands = new Map(commands.map((command) => [command.name, command]));
     }
 
-    public run(command: string, args: string[]) {
-        let handler = this.commands.get(command);
-        if (!handler) {
-            console.error("No such command: " + command);
-            return;
+    get names(): string[] {
+        return [...this.commands.keys()];
+    }
+
+    /** @returns false when there is no such command */
+    async run(name: string, args: readonly string[]): Promise<boolean> {
+        const command = this.commands.get(name);
+        if (!command) {
+            logger.error(`No such command: ${name}. Available: ${this.names.join(', ')}`);
+            return false;
         }
 
-        handler.run(args).then(() => {
-            process.exit(0)
-        })
+        await command.run(args);
+        return true;
     }
 }

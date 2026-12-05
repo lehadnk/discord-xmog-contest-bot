@@ -1,0 +1,30 @@
+name: CI
+
+on:
+    push:
+        branches: [master, main]
+    pull_request:
+
+jobs:
+    check:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version-file: .nvmrc
+                  cache: npm
+            - run: npm ci
+            - run: npm run format:check
+            - run: npm run lint
+            - run: npm run typecheck
+            - run: npm run test
+            - run: npm run build
+            # GitHub-hosted runners ship Docker, which testcontainers needs
+            - run: npm run test:integration
+
+    image:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - run: docker build -f infra/Dockerfile -t xmog-contest-bot:ci .

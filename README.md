@@ -1,85 +1,68 @@
 # xmog-contest-bot
 
 Discord bot for the xmog contest + the HTTP API for the results website.
+Stack: Node 26 LTS, TypeScript 6 (strict), discord.js 14, SQLite.
 
 ## Quick start
-Node 20 (`nvm use`, see `.nvmrc`). `make help` lists every command.
+`nvm use` (see `.nvmrc`), then `make help` lists every command.
 
 ```
-cp .env.example .env     # fill in the secrets
+cp .env.example .env     # fill in the secrets, every variable is validated on start (src/config.ts)
 make install
-make start               # the bot (src/bot.ts)
-make api                 # the website API on :9000 (src/api.ts)
-make test                # unit tests; `make test-all` also runs the Docker-based integration tests
+make start               # the bot            (src/bot.ts)
+make api                 # the website API    (src/api.ts, :9000)
+make check               # format + lint + typecheck + unit tests, what CI runs
 ```
 
-`.env` is read from the project root (both `ts-node src/...` and the compiled `build/...` resolve `../.env`).
+Discord setup: the bot reads message text, so **Message Content Intent** must be enabled for it in the developer portal.
 
 ## Layout
 ```
 src/
-  bot.ts, api.ts, console.ts   entry points (bot / website API / maintenance commands)
-  commands/                    maintenance commands run via `make console CMD=<name>`
+  bot.ts, api.ts, console.ts   entry points: composition root of the bot / website API / maintenance commands
+  config.ts, env.ts, logger.ts typed + validated env configuration, .env loading, logging
   controllers/                 discord message -> use case
   services/                    contest rules, discord glue, imgur client, website API, command runner
-  repositories/                `participant-repository.ts` / `vote-repository.ts` are interfaces, `db-*.ts` implement them
-  database/                    DbAdapter interface, SQLite adapter, schema
+  repositories/                `participant-repository.ts` / `vote-repository.ts` / `results-repository.ts` are interfaces,
+                               `db-*.ts` implement them on top of `database/`
+  database/                    DbAdapter interface, SQLite adapter, schema (CREATE TABLE IF NOT EXISTS)
+  commands/                    maintenance commands: `make console CMD=sync-messages` (also `!sync` in discord)
   dto/ models/ validators/ helpers/ exceptions/
 test/                          unit/ (no Docker), integration/ (testcontainers), helpers/
-infra/                         Dockerfile, docker-compose.yml, supervisord.conf, start.sh
+infra/                         Dockerfile (multi-stage), docker-compose.yml
 scripts/                       one-off helpers (seed-demo.ts)
-migrations/, database.json     db-migrate (legacy, not used - the schema is created in src/database/schema.ts)
 ```
-Conventions: kebab-case file names, PascalCase classes/interfaces/enums (no `I` prefix), camelCase everything else.
+Conventions: kebab-case file names, PascalCase classes/interfaces/enums (no `I` prefix), camelCase everything else,
+dependencies injected through constructors, no `process.env` outside `src/config.ts`.
+
+## Quality gates
+`make lint` (ESLint: typescript-eslint strict + stylistic, type-aware), `make format` (Prettier), `make typecheck`
+(`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, tests included), `make check` for all of it.
+CI: `.github/workflows/ci.yml`.
 
 ## Docker
+One image, two containers (`infra/docker-compose.yml`): `xmog-backend` (website API, :9000, healthcheck on `/health`)
+and `xmog-bot`. Both mount `./db` and read `.env`.
 ```
-make up        # creates the external `shared` network if needed, then `docker compose -f infra/docker-compose.yml up -d`
+make up        # creates ./db and the external `shared` network if needed, builds, starts
 make logs
 make down
 ```
-The compose file bind-mounts `src/`, `.env`, `db/` etc.; `infra/start.sh` runs `npm install && npm run compile` and starts bot + API under supervisord (`build/bot.js`, `build/api.js`).
-Database is created automatically as `db/prod-db.db3`. Manual DB updates are not synced to the container until restart.
+The image is multi-stage (production dependencies only, runs as a non-root user, base image is Debian 13 because the
+prebuilt sqlite3 binary needs glibc >= 2.38).
 
-`voter_created_at` tracks the voter's discord account creation date:
+The database is created automatically (`DB_PATH`, default `db/prod-db.db3`). `voter_created_at` stores the voter's
+Discord account creation time in epoch milliseconds:
 ```
 SELECT *, DATETIME(ROUND(voter_created_at / 1000), 'unixepoch') AS voter_created FROM votes
 ```
 
-## Debug
-`npm run compile`, then run `node build/bot.js` / `node build/api.js`.
+## API
+`GET /health`, `GET /participants` (`votes` is `null` unless `IS_VOTES_PUBLIC=true`), `GET /participant/:id` (voters,
+only when votes are public).
 
-# Init SQL (sort of works)
-executed in node build/site.js
-```sql
-CREATE TABLE participants
-(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name VARCHAR NOT NULL,
-    realm VARCHAR NOT NULL,
-    realmNormalized VARCHAR NOT NULL,
-    imageUrl VARCHAR NOT NULL,
-    discordUserId VARCHAR NOT NULL,
-    CONSTRAINT uq_discordUSerId UNIQUE (discordUserId)
-);
-
-CREATE TABLE votes
-(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    participant_id INTEGER REFERENCES participants(id) NOT NULL,
-    voter_discord_id VARCHAR NOT NULL,
-    voter_discord_name VARCHAR NOT NULL,
-    CONSTRAINT uq_voter_participant UNIQUE (participant_id, voter_discord_id)
-);
-
-```
-
-# Urls
-Participants API endpoint: http://localhost:9000/participants
-(there are few more)
-
-# Tests
-Node 20 (`nvm use`, see `.nvmrc`), [Vitest](https://vitest.dev) + testcontainers.
+## Tests
+[Vitest](https://vitest.dev) + testcontainers.
 
 ```
 npm run test              # unit tests, in-memory SQLite, no Docker (~1s)
@@ -91,4 +74,3 @@ npm run test:all
   against fake discord.js objects, ImgurService with a stubbed `fetch`.
 * `test/integration` - the whole pipeline (Discord message -> controller -> Imgur over real HTTP -> SQLite file -> site API)
   and ImgurService against the WireMock container. The first run pulls `wiremock/wiremock` and `testcontainers/ryuk`.
-* Imgur base url can be overridden with `IMGUR_API_URL` (used by the integration tests).

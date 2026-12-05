@@ -1,20 +1,36 @@
-# Same Node major version as .nvmrc / the test suite.
-# (node:18-bullseye no longer builds: Debian 11 security repos were archived.)
-FROM node:20-bookworm
+# syntax=docker/dockerfile:1
+# One image, two roles: `node build/bot.js` (Discord bot) and `node build/api.js` (website API).
+# Build from the repository root:  docker build -f infra/Dockerfile .
 
-# supervisor runs the bot and the API side by side (infra/supervisord.conf);
-# the rest is a fallback toolchain in case a native module (sqlite3) has no prebuilt binary.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    supervisor \
-    build-essential \
-    python3 \
-    make \
-    g++ \
-    libsqlite3-dev \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+ARG NODE_VERSION=26
+# Debian 13: the prebuilt sqlite3 6.x binary needs glibc >= 2.38 (bookworm has 2.36).
+FROM node:${NODE_VERSION}-trixie-slim AS base
+WORKDIR /app
 
-WORKDIR /usr/src/app
+# --- production dependencies only ------------------------------------------------------------
+FROM base AS prod-deps
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
-# Source, .env and db/ are bind-mounted by infra/docker-compose.yml
-CMD ["/bin/bash", "/usr/src/app/start.sh"]
+# --- compile TypeScript ----------------------------------------------------------------------
+FROM base AS build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN npm run build
+
+# --- runtime ---------------------------------------------------------------------------------
+FROM base AS runtime
+ENV NODE_ENV=production \
+    DB_PATH=/data/prod-db.db3
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build /app/build ./build
+COPY package.json ./
+
+# The SQLite file lives on a volume (see infra/docker-compose.yml); the process never needs root.
+RUN mkdir /data && chown node:node /data
+VOLUME /data
+USER node
+
+CMD ["node", "build/bot.js"]

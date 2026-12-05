@@ -1,4 +1,4 @@
-import {ContestSettings} from "../../src/dto/contest-settings";
+import {ContestSettings} from '../../src/dto/contest-settings';
 
 describe('ContestSettings', () => {
     it('accepts a valid timeline', () => {
@@ -17,10 +17,10 @@ describe('ContestSettings', () => {
     });
 
     it('parses the 2026 dates from .env with explicit MSK offset', () => {
-        const start = Date.parse("2026-12-06T21:00:00+03:00");
-        const voting = Date.parse("2026-12-20T21:00:00+03:00");
-        const end = Date.parse("2026-12-27T23:59:59+03:00");
+        const start = Date.parse('2026-12-06T21:00:00+03:00');
+        const voting = Date.parse('2026-12-20T21:00:00+03:00');
+        const end = Date.parse('2026-12-27T23:59:59+03:00');
         expect(() => new ContestSettings(start, end, voting)).not.toThrow();
-        expect(new Date(start).toISOString()).toBe("2026-12-06T18:00:00.000Z");
+        expect(new Date(start).toISOString()).toBe('2026-12-06T18:00:00.000Z');
     });
 });

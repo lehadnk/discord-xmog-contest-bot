@@ -1,19 +1,19 @@
-import {normalizeRealmName} from "../../src/helpers/chat-message-helpers";
+import {normalizeRealmName} from '../../src/helpers/chat-message-helpers';
 
 describe('Tests ChatMessageHelpers', () => {
     it('should bring realm name to lower case', () => {
-        expect(normalizeRealmName('Азурегос')).to.equal('азурегос');
+        expect(normalizeRealmName('Азурегос')).toBe('азурегос');
     });
 
     it('should cut whitespaces from realm name', () => {
-        expect(normalizeRealmName('Пиратская Бухта')).to.equal('пиратскаябухта');
+        expect(normalizeRealmName('Пиратская Бухта')).toBe('пиратскаябухта');
     });
 
     it('should remove special chars from realm name', () => {
-        expect(normalizeRealmName("Azhol'nerub")).to.equal('azholnerub');
+        expect(normalizeRealmName("Azhol'nerub")).toBe('azholnerub');
     });
 });
-import {getClassColor, getMsgAuthorName} from "../../src/helpers/chat-message-helpers";
+import {getClassColor, getMsgAuthorName} from '../../src/helpers/chat-message-helpers';
 
 describe('getClassColor', () => {
     it('returns the evoker color for the evoker server', () => {

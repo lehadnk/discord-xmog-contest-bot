@@ -1,0 +1,6 @@
+build
+node_modules
+coverage
+db
+package-lock.json
+*.md

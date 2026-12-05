@@ -1,136 +1,133 @@
-import {ParticipantRepository} from "../repositories/participant-repository";
-import {VoteRepository} from "../repositories/vote-repository";
-import {AddParticipantResult} from "../dto/results/add-participant-result";
-import {Participant} from "../models/participant";
-import {AddParticipantRequest} from "../dto/requests/add-participant-request";
-import {VoteForParticipantResult} from "../dto/results/vote-for-participant-result";
-import {Vote} from "../models/vote";
-import {VoteForParticipantRequest} from "../dto/requests/vote-for-participant-request";
-import {DatabaseError, DatabaseErrorCode} from "../exceptions/database-error";
-import {ContestSettings} from "../dto/contest-settings";
-import {normalizeRealmName} from "../helpers/chat-message-helpers";
+import type {ParticipantRepository} from '../repositories/participant-repository';
+import type {VoteRepository} from '../repositories/vote-repository';
+import {AddParticipantResult} from '../dto/results/add-participant-result';
+import {Participant} from '../models/participant';
+import type {AddParticipantRequest} from '../dto/requests/add-participant-request';
+import {VoteForParticipantResult} from '../dto/results/vote-for-participant-result';
+import {Vote} from '../models/vote';
+import type {VoteForParticipantRequest} from '../dto/requests/vote-for-participant-request';
+import {DatabaseErrorCode, isDatabaseError} from '../exceptions/database-error';
+import type {ContestSettings} from '../dto/contest-settings';
+import {normalizeRealmName} from '../helpers/chat-message-helpers';
+import {logger} from '../logger';
+
+const SYSTEM_ERROR = 'Произошла системная ошибка, попробуйте позднее';
+const CONTEST_OVER = 'Конкурс уже окончился. Увидимся в следующем году!';
 
 export class ContestService {
-    private participantRepository: ParticipantRepository;
-    private votesRepository: VoteRepository;
-    private contestSettings: ContestSettings;
+    constructor(
+        private readonly participantRepository: ParticipantRepository,
+        private readonly votesRepository: VoteRepository,
+        private readonly contestSettings: ContestSettings,
+    ) {}
 
-    constructor(participantRepository: ParticipantRepository, votesRepository: VoteRepository, contestSettings: ContestSettings) {
-        this.participantRepository = participantRepository;
-        this.votesRepository = votesRepository;
-        this.contestSettings = contestSettings;
+    async handleAddParticipantRequest(request: AddParticipantRequest): Promise<AddParticipantResult> {
+        const {contestStartsAt, contestEndsAt} = this.contestSettings;
+
+        if (request.participantDiscordCreatedAt.getTime() > contestStartsAt) {
+            return new AddParticipantResult(
+                false,
+                'Пожалуйста, обратитесь к администраторам конкурса для добавления заявки',
+            );
+        }
+
+        if (Date.now() < contestStartsAt) {
+            return new AddParticipantResult(false, 'Прием заявок на конкурс еще не начался');
+        }
+
+        if (Date.now() > contestEndsAt) {
+            return new AddParticipantResult(false, CONTEST_OVER);
+        }
+
+        const existing = await this.participantRepository.getParticipant(
+            request.participantName,
+            request.participantRealm,
+        );
+        if (existing) {
+            return new AddParticipantResult(false, 'Вы уже зарегистрированы в конкурсе');
+        }
+
+        const participant = new Participant(
+            null,
+            request.participantName,
+            request.participantRealm,
+            normalizeRealmName(request.participantRealm),
+            request.participantDiscordUserId,
+            request.participantImageUrl,
+        );
+
+        try {
+            await this.participantRepository.addParticipant(participant);
+        } catch (error) {
+            // The unique discordUserId constraint is what makes concurrent duplicate applications safe.
+            if (isDatabaseError(error, DatabaseErrorCode.ConstraintViolation)) {
+                return new AddParticipantResult(false, 'Вы уже участвуете в конкурсе');
+            }
+            logger.error('Unable to add participant', error);
+            return new AddParticipantResult(false, SYSTEM_ERROR);
+        }
+
+        const result = new AddParticipantResult(true);
+        result.newParticipantCharacterName = participant.name;
+        result.newParticipantRealm = participant.realmNormalized;
+        return result;
     }
 
-    handleAddParticipantRequest(request: AddParticipantRequest): Promise<AddParticipantResult> {
-        return new Promise<AddParticipantResult>(resolve => {
-            let regDate = Date.parse(request.participantDiscordCreatedAt)
-            if (regDate.valueOf() > this.contestSettings.contestStartsAt) {
-                resolve(new AddParticipantResult(false, "Пожалуйста, обратитесь к администраторам конкурса для добавления заявки"));
-                return;
+    async handleVoteForParticipantRequest(request: VoteForParticipantRequest): Promise<VoteForParticipantResult> {
+        const {votingStartsAt, contestEndsAt} = this.contestSettings;
+
+        if (Date.now() < votingStartsAt) {
+            const startsAt = new Date(votingStartsAt).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'});
+            return new VoteForParticipantResult(
+                false,
+                `Голосование еще не началось. Прием голосов начнется ${startsAt} (МСК).`,
+            );
+        }
+
+        if (Date.now() > contestEndsAt) {
+            return new VoteForParticipantResult(false, CONTEST_OVER);
+        }
+
+        const participant = await this.participantRepository.getParticipant(
+            request.characterName,
+            request.characterRealm,
+        );
+        const participantId = participant?.id ?? null;
+        if (participant === null || participantId === null) {
+            return new VoteForParticipantResult(
+                false,
+                'Такой персонаж не участвует в конкурсе. Вы точно правильно указали его имя?',
+            );
+        }
+
+        if (participant.discordUserId === request.voterDiscordId) {
+            return new VoteForParticipantResult(false, 'Вы не можете голосовать за себя');
+        }
+
+        const vote = new Vote(
+            null,
+            request.voterDiscordId,
+            participantId,
+            request.voterDiscordName,
+            request.voterCreatedAt,
+        );
+        const alreadyVoted = new VoteForParticipantResult(false, 'Вы уже голосовали за этого персонажа!');
+
+        if (await this.votesRepository.isVoteExists(vote)) {
+            return alreadyVoted;
+        }
+
+        try {
+            await this.votesRepository.addVote(vote);
+        } catch (error) {
+            // Two simultaneous clicks pass the check above; the unique (participant, voter) index stops the second.
+            if (isDatabaseError(error, DatabaseErrorCode.ConstraintViolation)) {
+                return alreadyVoted;
             }
+            logger.error('Unable to add vote', error);
+            return new VoteForParticipantResult(false, SYSTEM_ERROR);
+        }
 
-            if (Date.now() < this.contestSettings.contestStartsAt) {
-                resolve(new AddParticipantResult(false, "Прием заявок на конкурс еще не начался"));
-                return;
-            }
-
-            if (Date.now() > this.contestSettings.contestEndsAt) {
-                resolve(new AddParticipantResult(false, "Конкурс уже окончился. Увидимся в следующем году!"))
-                return;
-            }
-
-            this.participantRepository
-                .getParticipant(request.participantName, request.participantRealm)
-                .then(participant => {
-                    if (participant) {
-                        resolve(new AddParticipantResult(false, 'Вы уже зарегистрированы в конкурсе'));
-                        return;
-                    } else {
-
-                        let participant = new Participant(null,
-                            request.participantName,
-                            request.participantRealm,
-                            normalizeRealmName(request.participantRealm),
-                            request.participantDiscordUserId,
-                            request.participantImageUrl
-                        );
-
-                        this.participantRepository
-                            .addParticipant(participant)
-                            .then(() => {
-                                let result = new AddParticipantResult(true);
-                                result.newParticipantCharacterName = participant.name
-                                result.newParticipantRealm = participant.realmNormalized
-                                resolve(result);
-                            }).catch(reason => {
-                                if (reason.code == undefined) {
-                                    console.error(reason);
-                                    resolve(new AddParticipantResult(false, 'Произошла системная ошибка, попробуйте позднее'));
-                                    return;
-                                }
-
-                                let msg = reason.code == DatabaseErrorCode.ConstraintViolation ? 'Вы уже участвуете в конкурсе' : 'Произошла системная ошибка, попробуйте позднее';
-                                resolve(new AddParticipantResult(false, msg));
-                            });
-                    }
-                })
-        });
-    }
-
-    handleVoteForParticipantRequest(request: VoteForParticipantRequest): Promise<VoteForParticipantResult> {
-        return new Promise<VoteForParticipantResult>(resolve => {
-
-            if (Date.now() < this.contestSettings.votingStartsAt) {
-                let votingStartsDate = new Date(this.contestSettings.votingStartsAt);
-                // let votingStartsDateString = votingStartsDate.toLocaleDateString() + " " + votingStartsDate.toLocaleTimeString();
-                let votingStartsDateString = votingStartsDate.toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'});
-                resolve(new VoteForParticipantResult(false, "Голосование еще не началось. Прием голосов начнется " + votingStartsDateString + " (МСК)."))
-                return;
-            }
-
-            if (Date.now() > this.contestSettings.contestEndsAt) {
-                resolve(new VoteForParticipantResult(false, "Конкурс уже окончился. Увидимся в следующем году!"))
-                return;
-            }
-
-            this.participantRepository
-                .getParticipant(request.characterName, request.characterRealm)
-                .then(participant => {
-                    if (participant == null) {
-                        resolve(new VoteForParticipantResult(false, 'Такой персонаж не участвует в конкурсе. Вы точно правильно указали его имя?'));
-                        return;
-                    }
-
-                    if (participant.discordUserId == request.voterDiscordId) {
-                        resolve(new VoteForParticipantResult(false, 'Вы не можете голосовать за себя'));
-                        return;
-                    }
-
-                    let vote = new Vote(null, request.voterDiscordId, participant.id, request.voterDiscordName, request.voterCreatedAt);
-                    this.votesRepository
-                        .isVoteExists(vote)
-                        .then(result => {
-                            if (result == true) {
-                                resolve(new VoteForParticipantResult(false, 'Вы уже голосовали за этого персонажа!'));
-                                return;
-                            }
-
-                            this.votesRepository
-                                .addVote(vote)
-                                .then(result => {
-                                    resolve(new VoteForParticipantResult(true));
-                                }).catch(reason => {
-                                    if (reason.code == undefined) {
-                                        console.error(reason);
-                                        resolve(new VoteForParticipantResult(false, 'Произошла системная ошибка, попробуйте позднее'));
-                                        return;
-                                    }
-
-                                    let msg = reason.code == DatabaseErrorCode.ConstraintViolation ? 'Вы уже голосовали за этого персонажа!' : 'Произошла системная ошибка, попробуйте позднее';
-                                    resolve(new VoteForParticipantResult(false, msg));
-                            });
-                        })
-                })
-        });
+        return new VoteForParticipantResult(true);
     }
 }

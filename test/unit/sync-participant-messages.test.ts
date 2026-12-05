@@ -1,8 +1,9 @@
-import {Collection} from "discord.js";
-import SyncParticipantMessages from "../../src/commands/sync-participant-messages";
-import {Participant} from "../../src/models/participant";
+import {ChannelType, Collection, type Client} from 'discord.js';
+import type {ParticipantRepository} from '../../src/repositories/participant-repository';
+import {SyncParticipantMessages} from '../../src/commands/sync-participant-messages';
+import {Participant} from '../../src/models/participant';
 
-const CHANNEL = process.env.CONTEST_CHANNEL_NAME;
+const CHANNEL = 'xmog-contest-test';
 
 const participants = [
     new Participant(1, 'Селанаар', 'Азурегос', 'азурегос', 'd1', 'http://img/1.png'),
@@ -10,7 +11,7 @@ const participants = [
 ];
 
 function post(content: string, year = new Date().getFullYear(), embed = false) {
-    const createdAt = new Date(`${year}-12-10T12:00:00Z`);
+    const createdAt = new Date(`${String(year)}-12-10T12:00:00Z`);
     return embed
         ? {embeds: [{description: content}], content: '', createdAt, id: String(Math.random())}
         : {embeds: [], content, createdAt, id: String(Math.random())};
@@ -20,7 +21,7 @@ function guild(id: string, posts: any[]) {
     const channel: any = {
         id: 'ch' + id,
         name: CHANNEL,
-        type: 'GUILD_TEXT',
+        type: ChannelType.GuildText,
         send: vi.fn(async () => {}),
         messages: {fetch: vi.fn(async () => new Collection<string, any>(posts.map((p, i) => [String(i), p])))},
     };
@@ -28,11 +29,14 @@ function guild(id: string, posts: any[]) {
 }
 
 function command(guilds: any[]) {
-    const cmd = new SyncParticipantMessages();
-    cmd.participantRepository = {getAllParticipants: async () => participants} as any;
-    cmd.discordClient = {guilds: {cache: new Collection<string, any>(guilds.map(g => [g.id, g]))}} as any;
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    return cmd;
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    return new SyncParticipantMessages({
+        participantRepository: {getAllParticipants: async () => participants} as unknown as ParticipantRepository,
+        discordClient: {
+            guilds: {cache: new Collection<string, any>(guilds.map((g) => [g.id, g]))},
+        } as unknown as Client,
+        channelName: CHANNEL,
+    });
 }
 
 describe('SyncParticipantMessages', () => {
@@ -44,9 +48,9 @@ describe('SyncParticipantMessages', () => {
         await command([g]).run([], null);
 
         expect(g.channel.send).toHaveBeenCalledTimes(1);
-        const payload = (g.channel.send.mock.calls[0] as any)[0];
+        const payload = g.channel.send.mock.calls[0]![0];
         expect(payload.embeds[0].toJSON().description).toBe('Нейшира - Пиратская Бухта');
-        expect(payload.components[0].components[0].customId).toBe('VOTE__Нейшира__Пиратская Бухта');
+        expect(payload.components[0].toJSON().components[0].custom_id).toBe('VOTE__Нейшира__Пиратская Бухта');
     });
 
     it('recognises plain-text posts and realm spelling differences', async () => {
@@ -85,16 +89,22 @@ describe('SyncParticipantMessages', () => {
     });
 
     it('pages through channel history in blocks of 100', async () => {
-        const first = Array.from({length: 100}, (_, i) => post(`Spam${i} - Realm`));
+        const first = Array.from({length: 100}, (_, i) => post(`Spam${String(i)} - Realm`));
         const g = guild('1', []);
-        g.channel.messages.fetch = vi.fn()
+        g.channel.messages.fetch = vi
+            .fn()
             .mockResolvedValueOnce(new Collection<string, any>(first.map((p, i) => [String(i), p])))
-            .mockResolvedValueOnce(new Collection<string, any>([['x', post('Селанаар - Азурегос')], ['y', post('Нейшира - Пиратская Бухта')]]));
+            .mockResolvedValueOnce(
+                new Collection<string, any>([
+                    ['x', post('Селанаар - Азурегос')],
+                    ['y', post('Нейшира - Пиратская Бухта')],
+                ]),
+            );
 
         await command([g]).run([], null);
 
         expect(g.channel.messages.fetch).toHaveBeenCalledTimes(2);
-        expect((g.channel.messages.fetch.mock.calls[1] as any)[0]).toMatchObject({before: first[99].id});
+        expect(g.channel.messages.fetch.mock.calls[1]![0]).toMatchObject({before: first[99]!.id});
         expect(g.channel.send).not.toHaveBeenCalled();
     });
 });

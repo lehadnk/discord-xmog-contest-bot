@@ -1,14 +1,15 @@
-import {EventEmitter} from "events";
-import {Collection} from "discord.js";
-import {DiscordService} from "../../src/services/discord-service";
-import {DiscordControllerResponse} from "../../src/dto/discord-controller-response";
-import {VoteForParticipantRequest} from "../../src/dto/requests/vote-for-participant-request";
-import {makeMessage} from "../helpers/factories";
+import {EventEmitter} from 'events';
+import {Collection, MessageFlags} from 'discord.js';
+import type {DiscordMessage} from '../../src/dto/discord-message';
+import {DiscordService} from '../../src/services/discord-service';
+import {DiscordControllerResponse} from '../../src/dto/discord-controller-response';
+import {type VoteForParticipantRequest} from '../../src/dto/requests/vote-for-participant-request';
+import {makeMessage} from '../helpers/factories';
 
 const CHANNEL = 'xmog-contest-test';
 
 function fakeChannel(name = CHANNEL) {
-    return {name, send: vi.fn(async (_p: any) => ({delete: vi.fn()}))};
+    return {name, isSendable: () => true, send: vi.fn(async (_p: any) => ({delete: vi.fn()}))};
 }
 
 function fakeGuild(id: string, channel = fakeChannel()) {
@@ -17,7 +18,7 @@ function fakeGuild(id: string, channel = fakeChannel()) {
 
 function fakeClient(guilds: any[]) {
     const client: any = new EventEmitter();
-    client.guilds = {cache: new Collection<string, any>(guilds.map(g => [g.id, g]))};
+    client.guilds = {cache: new Collection<string, any>(guilds.map((g) => [g.id, g]))};
     client.login = vi.fn(async () => 'ok');
     return client;
 }
@@ -25,7 +26,13 @@ function fakeClient(guilds: any[]) {
 function incoming(guild: any, over: any = {}) {
     return {
         channel: guild.channel,
-        author: {id: '208939653426839552', createdAt: new Date('2020-01-01'), bot: false, username: 'user', displayAvatarURL: () => 'http://avatar'},
+        author: {
+            id: '208939653426839552',
+            createdAt: new Date('2020-01-01'),
+            bot: false,
+            username: 'user',
+            displayAvatarURL: () => 'http://avatar',
+        },
         member: {displayName: 'Nick'},
         guild,
         content: 'Селанаар - Азурегос',
@@ -37,18 +44,31 @@ function incoming(guild: any, over: any = {}) {
 
 function boot(controller: any, guilds: any[]) {
     const client = fakeClient(guilds);
-    const service = new DiscordService({} as any, controller, client, 'token', CHANNEL);
+    const service = new DiscordService({
+        controller: controller,
+        client: client,
+        token: 'token',
+        contestChannelName: CHANNEL,
+        messageLifeTimeMs: 10_000,
+    });
     return {client, service};
 }
 
-const flush = () => new Promise(r => setImmediate(r));
+const flush = () => new Promise((r) => setImmediate(r));
 
 describe('DiscordService', () => {
-    afterEach(() => vi.useRealTimers());
+    beforeEach(() => {
+        vi.spyOn(console, 'info').mockImplementation(() => {});
+    });
 
-    it('logs in with the configured token', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it('logs in with the configured token', async () => {
         const {client, service} = boot({}, []);
-        service.start();
+        await service.start();
         expect(client.login).toHaveBeenCalledWith('token');
     });
 
@@ -67,45 +87,54 @@ describe('DiscordService', () => {
 
         it('translates a discord message into a DiscordMessage for the controller', async () => {
             const g1 = fakeGuild('1');
-            const controller = {dispatch: vi.fn(async () => new DiscordControllerResponse(null, null, false))};
+            const controller = {
+                dispatch: vi.fn(async (_msg: DiscordMessage) => new DiscordControllerResponse(null, null, false)),
+            };
             const {client} = boot(controller, [g1]);
 
             client.emit('messageCreate', incoming(g1));
             await flush();
 
-            const dispatched = controller.dispatch.mock.calls[0][0] as any;
+            const dispatched = controller.dispatch.mock.calls[0]![0] as any;
             expect(dispatched).toMatchObject({
-                authorId: '208939653426839552', authorName: 'Nick', serverId: '1', message: 'Селанаар - Азурегос',
+                authorId: '208939653426839552',
+                authorName: 'Nick',
+                serverId: '1',
+                message: 'Селанаар - Азурегос',
             });
             expect(dispatched.attachedImages.map((a: any) => a.imageUrl)).toEqual(['http://cdn/pic.png']);
         });
 
         it('only forwards image attachments', async () => {
             const g1 = fakeGuild('1');
-            const controller = {dispatch: vi.fn(async () => new DiscordControllerResponse(null, null, false))};
+            const controller = {
+                dispatch: vi.fn(async (_msg: DiscordMessage) => new DiscordControllerResponse(null, null, false)),
+            };
             const {client} = boot(controller, [g1]);
             const attachments = new Collection<string, any>([
                 ['a', {name: 'doc.pdf', url: 'http://cdn/doc.pdf', size: 1}],
-                ['b', {name: 'pic.JPG', url: 'http://cdn/upper.JPG', size: 1}], // regex is case sensitive today
+                ['b', {name: 'pic.JPG', url: 'http://cdn/upper.JPG', size: 1}], // upper-case extensions are fine too
                 ['c', {name: 'pic.jpeg', url: 'http://cdn/pic.jpeg', size: 1}],
             ]);
 
             client.emit('messageCreate', incoming(g1, {attachments}));
             await flush();
 
-            const urls = (controller.dispatch.mock.calls[0][0] as any).attachedImages.map((a: any) => a.imageUrl);
-            expect(urls).toEqual(['http://cdn/pic.jpeg']);
+            const urls = (controller.dispatch.mock.calls[0]![0] as any).attachedImages.map((a: any) => a.imageUrl);
+            expect(urls).toEqual(['http://cdn/upper.JPG', 'http://cdn/pic.jpeg']);
         });
 
         it('passes the attachment size (discord.js `size`) to the controller so the size limit can work to the controller so the size limit can work', async () => {
             const g1 = fakeGuild('1');
-            const controller = {dispatch: vi.fn(async () => new DiscordControllerResponse(null, null, false))};
+            const controller = {
+                dispatch: vi.fn(async (_msg: DiscordMessage) => new DiscordControllerResponse(null, null, false)),
+            };
             const {client} = boot(controller, [g1]);
 
             client.emit('messageCreate', incoming(g1));
             await flush();
 
-            expect((controller.dispatch.mock.calls[0][0] as any).attachedImages[0].filesizeBytes).toBe(1000);
+            expect((controller.dispatch.mock.calls[0]![0] as any).attachedImages[0].filesizeBytes).toBe(1000);
         });
 
         it('mirrors a synced application to the other servers with a vote button and keeps the origin untouched', async () => {
@@ -116,7 +145,7 @@ describe('DiscordService', () => {
             response.metadata.newParticipantCharacterName = 'Селанаар';
             response.metadata.newParticipantRealm = 'азурегос';
             response.metadata.imageUrl = 'https://i.imgur.com/abc.png';
-            const controller = {dispatch: vi.fn(async () => response)};
+            const controller = {dispatch: vi.fn(async (_msg: DiscordMessage) => response)};
             const {client} = boot(controller, [origin, other, noChannel]);
 
             client.emit('messageCreate', incoming(origin));
@@ -124,19 +153,19 @@ describe('DiscordService', () => {
 
             expect(origin.channel.send).not.toHaveBeenCalled();
             expect(other.channel.send).toHaveBeenCalledTimes(1);
-            const payload = other.channel.send.mock.calls[0][0] as any;
+            const payload = other.channel.send.mock.calls[0]![0];
             const embed = payload.embeds[0].toJSON();
             expect(embed.description).toBe('Селанаар - Азурегос');
             expect(embed.image.url).toBe('https://i.imgur.com/abc.png');
             expect(embed.author.name).toBe('Nick');
-            expect(payload.components[0].components[0].customId).toBe('VOTE__Селанаар__азурегос');
+            expect(payload.components[0].toJSON().components[0].custom_id).toBe('VOTE__Селанаар__азурегос');
         });
 
         it('also reposts to the origin server when the original message is removed', async () => {
             const origin = fakeGuild('1');
             const response = new DiscordControllerResponse(null, makeMessage(), true);
             response.metadata.imageUrl = 'https://i.imgur.com/abc.png';
-            const {client} = boot({dispatch: vi.fn(async () => response)}, [origin]);
+            const {client} = boot({dispatch: vi.fn(async (_msg: DiscordMessage) => response)}, [origin]);
 
             client.emit('messageCreate', incoming(origin));
             await flush();
@@ -148,7 +177,10 @@ describe('DiscordService', () => {
             vi.useFakeTimers({toFake: ['setTimeout']});
             const g1 = fakeGuild('1');
             const msg = incoming(g1);
-            const {client} = boot({dispatch: vi.fn(async () => new DiscordControllerResponse(null, null, true))}, [g1]);
+            const {client} = boot(
+                {dispatch: vi.fn(async (_msg: DiscordMessage) => new DiscordControllerResponse(null, null, true))},
+                [g1],
+            );
 
             client.emit('messageCreate', msg);
             await vi.advanceTimersByTimeAsync(0);
@@ -160,7 +192,15 @@ describe('DiscordService', () => {
 
         it('posts a response message into the channel', async () => {
             const g1 = fakeGuild('1');
-            const {client} = boot({dispatch: vi.fn(async () => new DiscordControllerResponse('Размер слишком большой', null, true))}, [g1]);
+            const {client} = boot(
+                {
+                    dispatch: vi.fn(
+                        async (_msg: DiscordMessage) =>
+                            new DiscordControllerResponse('Размер слишком большой', null, true),
+                    ),
+                },
+                [g1],
+            );
 
             client.emit('messageCreate', incoming(g1));
             await flush();
@@ -182,22 +222,30 @@ describe('DiscordService', () => {
 
         it('turns a VOTE__ click into a vote request and replies privately', async () => {
             const controller = {
-                handleVoteForParticipantRequest: vi.fn(async (_r: VoteForParticipantRequest) => new DiscordControllerResponse('Ваш голос учтен!', null, true)),
+                handleVoteForParticipantRequest: vi.fn(
+                    async (_r: VoteForParticipantRequest) =>
+                        new DiscordControllerResponse('Ваш голос учтен!', null, true),
+                ),
             };
             const {client} = boot(controller, []);
 
             const reply = click(client, 'VOTE__Селанаар__азурегос');
             await flush();
 
-            const request = controller.handleVoteForParticipantRequest.mock.calls[0][0];
-            expect(request).toMatchObject({voterDiscordId: '999', characterName: 'Селанаар', characterRealm: 'азурегос', voterDiscordName: 'voter'});
-            expect(reply).toHaveBeenCalledWith({content: 'Ваш голос учтен!', ephemeral: true});
+            const request = controller.handleVoteForParticipantRequest.mock.calls[0]![0];
+            expect(request).toMatchObject({
+                voterDiscordId: '999',
+                characterName: 'Селанаар',
+                characterRealm: 'азурегос',
+                voterDiscordName: 'voter',
+            });
+            expect(reply).toHaveBeenCalledWith({content: 'Ваш голос учтен!', flags: MessageFlags.Ephemeral});
         });
 
         it('answers unknown buttons with an error', () => {
             const {client} = boot({}, []);
             const reply = click(client, 'SOMETHING_ELSE');
-            expect(reply).toHaveBeenCalledWith({content: 'Ошибка', ephemeral: true});
+            expect(reply).toHaveBeenCalledWith({content: 'Ошибка', flags: MessageFlags.Ephemeral});
         });
 
         it('ignores interactions that are not buttons', () => {

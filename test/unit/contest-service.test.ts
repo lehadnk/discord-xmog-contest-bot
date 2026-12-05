@@ -1,214 +1,206 @@
-import {createTestDb} from "../helpers/db";
-import {DbParticipantRepository} from "../../src/repositories/db-participant-repository";
-import {DbVoteRepository} from "../../src/repositories/db-vote-repository";
-import {ContestService} from "../../src/services/contest-service";
-import {AddParticipantRequest} from "../../src/dto/requests/add-participant-request";
-import {VoteForParticipantRequest} from "../../src/dto/requests/vote-for-participant-request";
-import {ContestSettings} from "../../src/dto/contest-settings";
+import {createTestDb} from '../helpers/db';
+import {DbParticipantRepository} from '../../src/repositories/db-participant-repository';
+import {DbVoteRepository} from '../../src/repositories/db-vote-repository';
+import {ContestService} from '../../src/services/contest-service';
+import {AddParticipantRequest} from '../../src/dto/requests/add-participant-request';
+import {VoteForParticipantRequest} from '../../src/dto/requests/vote-for-participant-request';
+import {ContestSettings} from '../../src/dto/contest-settings';
 
 const {adapter} = await createTestDb();
-let participantRepository = new DbParticipantRepository(adapter);
-let votesRepository = new DbVoteRepository(adapter);
-let time = Date.now();
-let contestSettings = new ContestSettings(time - 1000, time + 3_600_000, time - 500);
-let contestService = new ContestService(participantRepository, votesRepository, contestSettings);
+const participantRepository = new DbParticipantRepository(adapter);
+const votesRepository = new DbVoteRepository(adapter);
+const time = Date.now();
+const contestSettings = new ContestSettings(time - 1000, time + 3_600_000, time - 500);
+const contestService = new ContestService(participantRepository, votesRepository, contestSettings);
 
 describe('Test Participant Repository', () => {
     it('attempts to add new participant', async () => {
-        let result = await contestService.handleAddParticipantRequest(
+        const result = await contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Нейшира',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '203465345326192353',
-                Date.parse("2024-09-01").valueOf().toString()
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.true;
+        expect(result.isSuccess).toBe(true);
     });
 
     it('attempts to add the same participant again from another discord account', async () => {
-        let result = await contestService.handleAddParticipantRequest(
+        const result = await contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Нейшира',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '138623940202949514',
-                Date.parse("2024-09-01").valueOf().toString()
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
     it('attempts to add the another character from same discord account', async () => {
-        let result = await contestService.handleAddParticipantRequest(
+        const result = await contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Нейшира',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '203465345326192353',
-                Date.parse("2024-09-01").valueOf().toString()
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
-    it('attempts to vote for existing participant', async() => {
-        let result = await contestService.handleVoteForParticipantRequest(
+    it('attempts to vote for existing participant', async () => {
+        const result = await contestService.handleVoteForParticipantRequest(
             new VoteForParticipantRequest(
                 '208939653426839552',
                 'Нейшира',
                 'Азурегос',
                 'lehadnk',
-                '',
-            )
+                new Date('2020-01-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.true;
+        expect(result.isSuccess).toBe(true);
     });
 
-    it('attempts to vote for existing participant twice', async() => {
-        let result = await contestService.handleVoteForParticipantRequest(
+    it('attempts to vote for existing participant twice', async () => {
+        const result = await contestService.handleVoteForParticipantRequest(
             new VoteForParticipantRequest(
                 '208939653426839552',
                 'Нейшира',
                 'Азурегос',
                 'lehadnk',
-                '',
-            )
+                new Date('2020-01-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
-    it('attempts person to vote himself', async() => {
-        let result = await contestService.handleVoteForParticipantRequest(
+    it('attempts person to vote himself', async () => {
+        const result = await contestService.handleVoteForParticipantRequest(
             new VoteForParticipantRequest(
                 '203465345326192353',
                 'Нейшира',
                 'Азурегос',
                 'lehadnk',
-                '',
-            )
+                new Date('2020-01-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
-    it('attempts to race condition attack registration', async() => {
-        let addParticipantResult1 = contestService.handleAddParticipantRequest(
+    it('attempts to race condition attack registration', async () => {
+        const addParticipantResult1 = contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Таллиссия',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '320553294329843929',
-                Date.parse("2024-09-01").valueOf().toString(),
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        let addParticipantResult2 = contestService.handleAddParticipantRequest(
+        const addParticipantResult2 = contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Таллиссия',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '320553294329843929',
-                Date.parse("2024-09-01").valueOf().toString(),
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        expect(
-            (await addParticipantResult1).isSuccess !== (await addParticipantResult2).isSuccess
-        ).to.be.true;
+        expect((await addParticipantResult1).isSuccess !== (await addParticipantResult2).isSuccess).toBe(true);
     });
 
-    it('attempts to race condition attack voting for existing participant', async() => {
+    it('attempts to race condition attack voting for existing participant', async () => {
         await contestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Нейши',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '950191302893824532',
-                Date.parse("2024-09-01").valueOf().toString(),
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        let voteResult1 = contestService.handleVoteForParticipantRequest(
-            new VoteForParticipantRequest(
-                '208939653426839552',
-                'Нейши',
-                'Азурегос',
-                'lehadnk',
-                '',
-            )
+        const voteResult1 = contestService.handleVoteForParticipantRequest(
+            new VoteForParticipantRequest('208939653426839552', 'Нейши', 'Азурегос', 'lehadnk', new Date('2020-01-01')),
         );
-        let voteResult2 = contestService.handleVoteForParticipantRequest(
-            new VoteForParticipantRequest(
-                '208939653426839552',
-                'Нейши',
-                'Азурегос',
-                'lehadnk',
-                '',
-            )
+        const voteResult2 = contestService.handleVoteForParticipantRequest(
+            new VoteForParticipantRequest('208939653426839552', 'Нейши', 'Азурегос', 'lehadnk', new Date('2020-01-01')),
         );
 
-        expect(
-            (await voteResult1).isSuccess !== (await voteResult2).isSuccess
-        ).to.be.true;
+        expect((await voteResult1).isSuccess !== (await voteResult2).isSuccess).toBe(true);
     });
 
-    it('attempts to vote for non-existing participant', async() => {
-        let result = await contestService.handleVoteForParticipantRequest(
+    it('attempts to vote for non-existing participant', async () => {
+        const result = await contestService.handleVoteForParticipantRequest(
             new VoteForParticipantRequest(
                 '208939653426839552',
                 'Энмеркар',
                 'Азурегос',
                 'lehadnk',
-                '',
-            )
+                new Date('2020-01-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
     it('attempts to add participant before contest started', async () => {
-        let notStartedContestSettings = new ContestSettings(time + 20000, time + 30000, time + 25000);
-        let notStartedContestService = new ContestService(participantRepository, votesRepository, notStartedContestSettings);
+        const notStartedContestSettings = new ContestSettings(time + 20000, time + 30000, time + 25000);
+        const notStartedContestService = new ContestService(
+            participantRepository,
+            votesRepository,
+            notStartedContestSettings,
+        );
 
-        let result = await notStartedContestService.handleAddParticipantRequest(
+        const result = await notStartedContestService.handleAddParticipantRequest(
             new AddParticipantRequest(
                 'Вульфер',
                 'Азурегос',
                 'http://google.com/123.jpg',
                 '943428493289250329',
-                Date.parse("2024-09-01").valueOf().toString(),
-            )
+                new Date('2024-09-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 
     it('attempts to vote for participant before voting starts', async () => {
-        let votingNotStartedContestSettings = new ContestSettings(time - 20000, time + 30000, time + 25000);
-        let votingNotStartedContestService = new ContestService(participantRepository, votesRepository, votingNotStartedContestSettings);
+        const votingNotStartedContestSettings = new ContestSettings(time - 20000, time + 30000, time + 25000);
+        const votingNotStartedContestService = new ContestService(
+            participantRepository,
+            votesRepository,
+            votingNotStartedContestSettings,
+        );
 
-        let result = await votingNotStartedContestService.handleVoteForParticipantRequest(
+        const result = await votingNotStartedContestService.handleVoteForParticipantRequest(
             new VoteForParticipantRequest(
                 '326323265432253234',
                 'Нейшира',
                 'Азурегос',
                 'lehadnk',
-                '',
-            )
+                new Date('2020-01-01'),
+            ),
         );
 
-        expect(result.isSuccess).to.be.false;
+        expect(result.isSuccess).toBe(false);
     });
 });
-import {DbParticipantRepository as PR2} from "../../src/repositories/db-participant-repository";
-import {DbVoteRepository as VR2} from "../../src/repositories/db-vote-repository";
+import {DbParticipantRepository as PR2} from '../../src/repositories/db-participant-repository';
+import {DbVoteRepository as VR2} from '../../src/repositories/db-vote-repository';
 
 describe('ContestService: timeline', () => {
     const DAY = 86_400_000;
@@ -218,9 +210,10 @@ describe('ContestService: timeline', () => {
         return new ContestService(new PR2(adapter), new VR2(adapter), settings);
     }
 
-    const apply = (name = 'Нейшира', discordId = '1', createdAt = '') =>
+    const apply = (name = 'Нейшира', discordId = '1', createdAt = new Date('2020-01-01')) =>
         new AddParticipantRequest(name, 'Азурегос', 'http://x/1.jpg', discordId, createdAt);
-    const vote = (voter = '2') => new VoteForParticipantRequest(voter, 'Нейшира', 'Азурегос', 'voter', '');
+    const vote = (voter = '2') =>
+        new VoteForParticipantRequest(voter, 'Нейшира', 'Азурегос', 'voter', new Date('2020-01-01'));
 
     afterEach(() => vi.useRealTimers());
 
@@ -260,7 +253,7 @@ describe('ContestService: timeline', () => {
         const now = Date.now();
         const service = await fresh(new ContestSettings(now - DAY, now + DAY, now - 1000));
 
-        const result = await service.handleAddParticipantRequest(apply('Нейшира', '1', new Date(now).toISOString()));
+        const result = await service.handleAddParticipantRequest(apply('Нейшира', '1', new Date(now)));
 
         expect(result.isSuccess).toBe(false);
         expect(result.messageResponse).toContain('администратор');
@@ -269,10 +262,13 @@ describe('ContestService: timeline', () => {
     it('matches the voted realm regardless of case and spaces', async () => {
         const now = Date.now();
         const service = await fresh(new ContestSettings(now - DAY, now + DAY, now - 1000));
-        await service.handleAddParticipantRequest(new AddParticipantRequest('Нейшира', 'Пиратская Бухта', 'http://x', '1', ''));
+        await service.handleAddParticipantRequest(
+            new AddParticipantRequest('Нейшира', 'Пиратская Бухта', 'http://x', '1', new Date('2020-01-01')),
+        );
 
         const result = await service.handleVoteForParticipantRequest(
-            new VoteForParticipantRequest('2', 'Нейшира', 'пиратская бухта', 'voter', ''));
+            new VoteForParticipantRequest('2', 'Нейшира', 'пиратская бухта', 'voter', new Date('2020-01-01')),
+        );
 
         expect(result.isSuccess).toBe(true);
     });

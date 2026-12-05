@@ -1,4 +1,4 @@
-import {GenericContainer, StartedTestContainer, Wait} from "testcontainers";
+import {GenericContainer, type StartedTestContainer, Wait} from 'testcontainers';
 
 export const IMGUR_TEST_CLIENT_ID = 'test-client-id';
 export const IMGUR_FAKE_LINK = 'https://i.imgur.com/fake123.png';
@@ -10,34 +10,38 @@ export const IMGUR_FAKE_LINK = 'https://i.imgur.com/fake123.png';
  * - anything else (wrong client id) -> WireMock's default 404, which is not valid JSON
  */
 export class ImgurMock {
-    private container: StartedTestContainer;
+    private constructor(private readonly container: StartedTestContainer) {}
 
     static async start(): Promise<ImgurMock> {
-        const mock = new ImgurMock();
-        mock.container = await new GenericContainer('wiremock/wiremock:3.9.1')
+        const container = await new GenericContainer('wiremock/wiremock:3.9.1')
             .withExposedPorts(8080)
             .withWaitStrategy(Wait.forHttp('/__admin/mappings', 8080))
             .start();
+        const mock = new ImgurMock(container);
 
         await mock.addStub({
             priority: 10,
             request: {
-                method: 'POST', url: '/3/image',
+                method: 'POST',
+                url: '/3/image',
                 headers: {Authorization: {equalTo: `Client-ID ${IMGUR_TEST_CLIENT_ID}`}},
             },
             response: {
-                status: 200, headers: {'Content-Type': 'application/json'},
+                status: 200,
+                headers: {'Content-Type': 'application/json'},
                 jsonBody: {data: {link: IMGUR_FAKE_LINK}, success: true, status: 200},
             },
         });
         await mock.addStub({
             priority: 1,
             request: {
-                method: 'POST', url: '/3/image',
+                method: 'POST',
+                url: '/3/image',
                 bodyPatterns: [{contains: 'rate-limited'}],
             },
             response: {
-                status: 429, headers: {'Content-Type': 'application/json'},
+                status: 429,
+                headers: {'Content-Type': 'application/json'},
                 jsonBody: {data: {error: 'Imgur is over capacity'}, success: false, status: 429},
             },
         });
@@ -45,14 +49,16 @@ export class ImgurMock {
     }
 
     get url(): string {
-        return `http://${this.container.getHost()}:${this.container.getMappedPort(8080)}`;
+        return `http://${this.container.getHost()}:${this.container.getMappedPort(8080).toString()}`;
     }
 
     private async addStub(mapping: object) {
         const res = await fetch(`${this.url}/__admin/mappings`, {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(mapping),
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(mapping),
         });
-        if (!res.ok) throw new Error('WireMock stub failed: ' + await res.text());
+        if (!res.ok) throw new Error('WireMock stub failed: ' + (await res.text()));
     }
 
     /** Bodies of the upload requests the bot actually sent. */

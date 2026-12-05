@@ -1,34 +1,49 @@
-import {config as dotenvInit} from 'dotenv';
+import './env';
+import {Client, GatewayIntentBits} from 'discord.js';
+import {loadBotConfig} from './config';
+import {SqliteDbAdapter} from './database/sqlite-db-adapter';
+import {initSchema} from './database/schema';
+import {DbParticipantRepository} from './repositories/db-participant-repository';
+import {SyncParticipantMessages} from './commands/sync-participant-messages';
+import {CommandService} from './services/command-service';
+import {logger} from './logger';
 
-import {CommandService} from "./services/command-service";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "./database/sqlite-db-adapter";
-import {DbParticipantRepository} from "./repositories/db-participant-repository";
-import {Client, Intents} from 'discord.js';
-import * as path from 'path';
+/** Usage: npm run console -- <command> [args...] */
+async function main(): Promise<number> {
+    const [commandName, ...args] = process.argv.slice(2);
 
-dotenvInit({path: path.resolve(__dirname, '../.env') });
+    const config = loadBotConfig();
+    const db = await SqliteDbAdapter.open(config.dbPath);
+    await initSchema(db);
 
-let db = new Database('./db/prod-db.db3');
-let adapter = new SqliteDbAdapter(db);
-let participantRepository = new DbParticipantRepository(adapter);
-let discordClient = new Client({
-    intents: [
-        Intents.FLAGS.GUILDS,
-        Intents.FLAGS.GUILD_MESSAGES,
-    ]
-});
+    const discordClient = new Client({intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages]});
+    const commands = new CommandService([
+        new SyncParticipantMessages({
+            participantRepository: new DbParticipantRepository(db),
+            discordClient,
+            channelName: config.contestChannelName,
+        }),
+    ]);
 
-let commandService = new CommandService(participantRepository, discordClient, adapter);
+    if (!commandName) {
+        logger.error(`You should specify the command. Available: ${commands.names.join(', ')}`);
+        return 1;
+    }
 
-if (process.argv.length < 3) {
-    console.error("You should specify the command");
-    process.exit(0);
+    try {
+        await discordClient.login(config.discordBotToken);
+        return (await commands.run(commandName, args)) ? 0 : 1;
+    } finally {
+        await discordClient.destroy();
+        await db.close();
+    }
 }
 
-let command = process.argv[2];
-let args = process.argv.splice(0, 3);
-
-discordClient.login(process.env.DISCORD_BOT_TOKEN).then(() => {
-    commandService.run(command, args);
-});
+main()
+    .then((code) => {
+        process.exit(code);
+    })
+    .catch((error: unknown) => {
+        logger.error('Command failed', error);
+        process.exit(1);
+    });

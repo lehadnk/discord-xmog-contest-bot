@@ -1,11 +1,11 @@
-export class ValidatorResult {
-    public readonly isValid: boolean;
-    public readonly errorMessage: string;
-    public readonly fields: any;
+export type ValidatorResult<T> =
+    | {readonly isValid: true; readonly errorMessage: null; readonly fields: T}
+    | {readonly isValid: false; readonly errorMessage: string; readonly fields: null};
 
-    constructor(isValid: boolean, errorMessage?: string, fields: object = {}) {
-        this.isValid = isValid;
-        this.errorMessage = errorMessage;
-        this.fields = fields;
-    }
+export function valid<T>(fields: T): ValidatorResult<T> {
+    return {isValid: true, errorMessage: null, fields};
+}
+
+export function invalid<T = never>(errorMessage: string): ValidatorResult<T> {
+    return {isValid: false, errorMessage, fields: null};
 }

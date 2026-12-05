@@ -1,13 +1,45 @@
-import {config as dotenvInit} from 'dotenv';
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "./database/sqlite-db-adapter";
-import SiteService from "./services/site-service";
-import * as path from 'path';
+import './env';
+import {loadApiConfig} from './config';
+import {SqliteDbAdapter} from './database/sqlite-db-adapter';
+import {initSchema} from './database/schema';
+import {DbResultsRepository} from './repositories/db-results-repository';
+import {SiteService} from './services/site-service';
+import {logger} from './logger';
 
-dotenvInit({path: path.resolve(__dirname, '../.env') });
+async function main(): Promise<void> {
+    const config = loadApiConfig();
+    const db = await SqliteDbAdapter.open(config.dbPath);
+    await initSchema(db);
 
-let db = new Database('./db/prod-db.db3');
-let adapter = new SqliteDbAdapter(db);
-let siteService = new SiteService(adapter);
+    const site = new SiteService({
+        db,
+        results: new DbResultsRepository(db),
+        port: config.apiPort,
+        isVotesPublic: config.isVotesPublic,
+    });
+    await site.start();
 
-siteService.start();
+    const shutdown = (signal: string) => {
+        logger.info(`${signal} received, shutting down`);
+        site.stop()
+            .then(() => db.close())
+            .then(() => {
+                process.exit(0);
+            })
+            .catch((error: unknown) => {
+                logger.error('Shutdown failed', error);
+                process.exit(1);
+            });
+    };
+    process.once('SIGINT', () => {
+        shutdown('SIGINT');
+    });
+    process.once('SIGTERM', () => {
+        shutdown('SIGTERM');
+    });
+}
+
+main().catch((error: unknown) => {
+    logger.error('Unable to start the website API', error);
+    process.exit(1);
+});

@@ -1,52 +1,85 @@
-import {config as dotenvInit} from 'dotenv';
-import {DiscordService} from "./services/discord-service";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "./database/sqlite-db-adapter";
-import {DbParticipantRepository} from "./repositories/db-participant-repository";
-import {DbVoteRepository} from "./repositories/db-vote-repository";
-import {ContestSettings} from "./dto/contest-settings";
-import {ContestService} from "./services/contest-service";
-import {Client, Intents} from "discord.js";
-import {DiscordController} from "./controllers/discord-controller";
-import * as path from 'path';
-import {ImgurService} from "./services/imgur-service";
-import SyncParticipantMessages from "./commands/sync-participant-messages";
+import './env';
+import {Client, GatewayIntentBits} from 'discord.js';
+import {loadBotConfig} from './config';
+import {SqliteDbAdapter} from './database/sqlite-db-adapter';
+import {initSchema} from './database/schema';
+import {DbParticipantRepository} from './repositories/db-participant-repository';
+import {DbVoteRepository} from './repositories/db-vote-repository';
+import {ContestSettings} from './dto/contest-settings';
+import {ContestService} from './services/contest-service';
+import {ImgurService} from './services/imgur-service';
+import {DiscordService} from './services/discord-service';
+import {DiscordController} from './controllers/discord-controller';
+import {SyncParticipantMessages} from './commands/sync-participant-messages';
+import {logger} from './logger';
 
-dotenvInit({path: path.resolve(__dirname, '../.env') });
+async function main(): Promise<void> {
+    const config = loadBotConfig();
 
-let announcerIds = JSON.parse(process.env.CONTEST_ANNOUNCER_IDS);
-let contestStartTime = Date.parse(process.env.CONTEST_STARTS_AT);
-let contestEndTime = Date.parse(process.env.CONTEST_ENDS_AT);
-let votingStartTime = Date.parse(process.env.VOTING_STARTS_AT);
+    const db = await SqliteDbAdapter.open(config.dbPath);
+    await initSchema(db);
+    const participantRepository = new DbParticipantRepository(db);
 
-let db = new Database('./db/prod-db.db3');
-let adapter = new SqliteDbAdapter(db);
-let participantRepository = new DbParticipantRepository(adapter);
-let votesRepository = new DbVoteRepository(adapter);
-let contestSettings = new ContestSettings(contestStartTime, contestEndTime, votingStartTime);
-let contestService = new ContestService(participantRepository, votesRepository, contestSettings);
-let imgurService = new ImgurService();
+    const discordClient = new Client({
+        intents: [
+            GatewayIntentBits.Guilds,
+            GatewayIntentBits.GuildMessages,
+            // Privileged: must also be enabled for the bot in the Discord developer portal.
+            GatewayIntentBits.MessageContent,
+        ],
+    });
 
-let discordClient = new Client({
-    intents: [
-        Intents.FLAGS.GUILDS,
-        Intents.FLAGS.GUILD_MESSAGES,
-    ]
+    const controller = new DiscordController({
+        contestService: new ContestService(
+            participantRepository,
+            new DbVoteRepository(db),
+            new ContestSettings(config.contestStartsAt, config.contestEndsAt, config.votingStartsAt),
+        ),
+        imgurService: new ImgurService(config.imgurClientId, config.imgurApiUrl),
+        syncCommand: new SyncParticipantMessages({
+            participantRepository,
+            discordClient,
+            channelName: config.contestChannelName,
+        }),
+        announcerIds: config.announcerIds,
+        maxImageSizeMb: config.maxImageSizeMb,
+    });
+
+    const service = new DiscordService({
+        controller,
+        client: discordClient,
+        token: config.discordBotToken,
+        contestChannelName: config.contestChannelName,
+        messageLifeTimeMs: config.messageLifeTimeMs,
+    });
+
+    const shutdown = (signal: string) => {
+        logger.info(`${signal} received, shutting down`);
+        void discordClient.destroy();
+        db.close()
+            .then(() => {
+                process.exit(0);
+            })
+            .catch((error: unknown) => {
+                logger.error('Shutdown failed', error);
+                process.exit(1);
+            });
+    };
+    process.once('SIGINT', () => {
+        shutdown('SIGINT');
+    });
+    process.once('SIGTERM', () => {
+        shutdown('SIGTERM');
+    });
+
+    await service.start();
+}
+
+process.on('unhandledRejection', (reason) => {
+    logger.error('Unhandled promise rejection', reason);
 });
 
-let syncer = new SyncParticipantMessages();
-syncer.db = adapter;
-syncer.participantRepository = participantRepository;
-syncer.discordClient = discordClient;
-
-let discordController = new DiscordController(contestService, announcerIds, imgurService, syncer);
-
-let service = new DiscordService(
-    contestService,
-    discordController,
-    discordClient,
-    process.env.DISCORD_BOT_TOKEN,
-    process.env.CONTEST_CHANNEL_NAME
-);
-
-service.start();
+main().catch((error: unknown) => {
+    logger.error('Unable to start the bot', error);
+    process.exit(1);
+});

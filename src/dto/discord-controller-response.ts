@@ -1,16 +1,14 @@
-import {DiscordMessage} from "./discord-message";
-import {DiscordControllerResponseMetadata} from "./discord-controller-response-metadata";
+import type {DiscordMessage} from './discord-message';
+import {DiscordControllerResponseMetadata} from './discord-controller-response-metadata';
 
 export class DiscordControllerResponse {
-    public responseMessage: string;
-    public syncMessageData: DiscordMessage;
-    public removeOriginalMessage: boolean;
-    public metadata: DiscordControllerResponseMetadata;
+    readonly metadata = new DiscordControllerResponseMetadata();
 
-    constructor(responseMessage?: string, syncMessageData?: DiscordMessage, removeOriginalMessage: boolean = true) {
-        this.responseMessage = responseMessage;
-        this.syncMessageData = syncMessageData;
-        this.removeOriginalMessage = removeOriginalMessage;
-        this.metadata = new DiscordControllerResponseMetadata();
-    }
+    constructor(
+        /** Text to post into the channel (it disappears after a while), or null for silence. */
+        readonly responseMessage: string | null = null,
+        /** Message to mirror to the other servers, or null. */
+        readonly syncMessageData: DiscordMessage | null = null,
+        readonly removeOriginalMessage = true,
+    ) {}
 }

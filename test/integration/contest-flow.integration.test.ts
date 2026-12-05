@@ -1,19 +1,18 @@
-import {mkdtempSync, rmSync} from "fs";
-import {tmpdir} from "os";
-import {join} from "path";
-import {createServer, Server} from "http";
-import {AddressInfo} from "net";
-import {Database} from "sqlite3";
-import {SqliteDbAdapter} from "../../src/database/sqlite-db-adapter";
-import {DbParticipantRepository} from "../../src/repositories/db-participant-repository";
-import {DbVoteRepository} from "../../src/repositories/db-vote-repository";
-import {ContestService} from "../../src/services/contest-service";
-import {ContestSettings} from "../../src/dto/contest-settings";
-import {DiscordController} from "../../src/controllers/discord-controller";
-import {ImgurService} from "../../src/services/imgur-service";
-import SiteService from "../../src/services/site-service";
-import {ImgurMock, IMGUR_FAKE_LINK, IMGUR_TEST_CLIENT_ID} from "../helpers/imgurMock";
-import {image, makeMessage} from "../helpers/factories";
+import {mkdtempSync, rmSync} from 'fs';
+import {tmpdir} from 'os';
+import {join} from 'path';
+import {SqliteDbAdapter} from '../../src/database/sqlite-db-adapter';
+import {initSchema} from '../../src/database/schema';
+import {DbResultsRepository} from '../../src/repositories/db-results-repository';
+import {DbParticipantRepository} from '../../src/repositories/db-participant-repository';
+import {DbVoteRepository} from '../../src/repositories/db-vote-repository';
+import {ContestService} from '../../src/services/contest-service';
+import {ContestSettings} from '../../src/dto/contest-settings';
+import {DiscordController} from '../../src/controllers/discord-controller';
+import {ImgurService} from '../../src/services/imgur-service';
+import {SiteService} from '../../src/services/site-service';
+import {ImgurMock, IMGUR_FAKE_LINK, IMGUR_TEST_CLIENT_ID} from '../helpers/imgurMock';
+import {image, makeMessage} from '../helpers/factories';
 
 /**
  * Whole pipeline as production wires it (run.ts + site.ts):
@@ -23,57 +22,67 @@ import {image, makeMessage} from "../helpers/factories";
 let imgur: ImgurMock;
 let tmp: string;
 let controller: DiscordController;
-let api: Server;
+let api: SiteService | undefined;
+let privateApi: SiteService | undefined;
 let apiUrl: string;
+let privateApiUrl: string;
 let adapter: SqliteDbAdapter;
 
-async function freePort(): Promise<number> {
-    return new Promise(resolve => {
-        const s = createServer().listen(0, () => {
-            const port = (s.address() as AddressInfo).port;
-            s.close(() => resolve(port));
-        });
-    });
-}
-
-const get = async (path: string) => {
-    const res = await fetch(apiUrl + path);
-    return {status: res.status, body: res.status === 200 ? await res.json() as any : null};
+const get = async (path: string, base: string = apiUrl) => {
+    const res = await fetch(base + path);
+    return {status: res.status, body: res.status === 200 ? ((await res.json()) as any) : null};
 };
 
 const apply = (n: number, name: string, realm = 'Азурегос', imageUrl = `http://cdn/${name}.png`) =>
-    controller.dispatch(makeMessage({authorId: `applicant-${n}`, message: `${name} - ${realm}`, images: [image(1000, imageUrl)]}));
+    controller.dispatch(
+        makeMessage({
+            authorId: `applicant-${String(n)}`,
+            message: `${name} - ${realm}`,
+            images: [image(1000, imageUrl)],
+        }),
+    );
 
 const vote = (voter: string, ...targets: string[]) =>
-    Promise.all(targets.map(t => controller.dispatch(makeMessage({authorId: voter, authorName: voter, message: `/vote ${t} - Азурегос`}))));
+    Promise.all(
+        targets.map((t) =>
+            controller.dispatch(makeMessage({authorId: voter, authorName: voter, message: `/vote ${t} - Азурегос`})),
+        ),
+    );
 
 beforeAll(async () => {
     imgur = await ImgurMock.start();
     tmp = mkdtempSync(join(tmpdir(), 'xmog-it-'));
 
-    adapter = new SqliteDbAdapter(new Database(join(tmp, 'prod-db.db3')));
+    adapter = await SqliteDbAdapter.open(join(tmp, 'prod-db.db3'));
+    await initSchema(adapter);
     const now = Date.now();
     const settings = new ContestSettings(now - 10_000, now + 3_600_000, now - 5_000);
     const service = new ContestService(new DbParticipantRepository(adapter), new DbVoteRepository(adapter), settings);
-    controller = new DiscordController(
-        service, ['announcer-1'],
-        new ImgurService(IMGUR_TEST_CLIENT_ID, imgur.url),
-        {run: async () => {}} as any,
-    );
+    controller = new DiscordController({
+        contestService: service,
+        announcerIds: ['announcer-1'],
+        imgurService: new ImgurService(IMGUR_TEST_CLIENT_ID, imgur.url),
+        syncCommand: {name: 'sync-messages', run: async () => {}},
+        maxImageSizeMb: 8,
+    });
 
-    const port = await freePort();
-    process.env.API_PORT = String(port);
-    process.env.IS_VOTES_PUBLIC = 'true';
-    api = await new SiteService(adapter).start();
-    apiUrl = `http://127.0.0.1:${port}`;
+    const results = new DbResultsRepository(adapter);
+    const publicSite = new SiteService({db: adapter, results, port: 0, isVotesPublic: true});
+    await publicSite.start();
+    api = publicSite;
+    apiUrl = `http://127.0.0.1:${String(publicSite.port)}`;
+    const privateSite = new SiteService({db: adapter, results, port: 0, isVotesPublic: false});
+    await privateSite.start();
+    privateApi = privateSite;
+    privateApiUrl = `http://127.0.0.1:${String(privateSite.port)}`;
 }, 180_000);
 
 afterAll(async () => {
-    api?.close();
-    await imgur?.stop();
+    await api?.stop();
+    await privateApi?.stop();
+    await adapter.close();
+    await imgur.stop();
     if (tmp) rmSync(tmp, {recursive: true, force: true});
-    delete process.env.API_PORT;
-    delete process.env.IS_VOTES_PUBLIC;
 });
 
 describe('contest end-to-end', () => {
@@ -82,7 +91,7 @@ describe('contest end-to-end', () => {
         expect(result.metadata.imageUrl).toBe(IMGUR_FAKE_LINK);
 
         const uploads = await imgur.receivedUploads();
-        expect(uploads.map(u => u.body.image)).toContain('http://cdn/Alpha.png');
+        expect(uploads.map((u) => u.body.image)).toContain('http://cdn/Alpha.png');
 
         const {body} = await get('/participants');
         expect(body.data.find((p: any) => p.name === 'Alpha').imageUrl).toBe(IMGUR_FAKE_LINK);
@@ -158,9 +167,9 @@ describe('contest end-to-end', () => {
             const [first] = await vote('v8', 'Delta');
             const [second] = await vote('v8', 'Delta');
 
-            expect(self.responseMessage).toBe('Вы не можете голосовать за себя');
-            expect(first.responseMessage).toBe('Ваш голос учтен!');
-            expect(second.responseMessage).toBe('Вы уже голосовали за этого персонажа!');
+            expect(self?.responseMessage).toBe('Вы не можете голосовать за себя');
+            expect(first?.responseMessage).toBe('Ваш голос учтен!');
+            expect(second?.responseMessage).toBe('Вы уже голосовали за этого персонажа!');
         });
     });
 
@@ -173,15 +182,23 @@ describe('contest end-to-end', () => {
             expect(body.data.map((p: any) => p.name)).not.toContain('Delta');
         });
 
-        it('hides vote counts and details unless IS_VOTES_PUBLIC=true', async () => {
-            process.env.IS_VOTES_PUBLIC = 'false';
-            try {
-                const {body} = await get('/participants');
-                expect(body.data.every((p: any) => p.votes === null)).toBe(true);
-                expect((await get('/participant/1')).status).toBe(400);
-            } finally {
-                process.env.IS_VOTES_PUBLIC = 'true';
-            }
+        it('hides vote counts and details unless votes are public', async () => {
+            const {body} = await get('/participants', privateApiUrl);
+            expect(body.data.every((p: any) => p.votes === null)).toBe(true);
+            expect((await get('/participant/1', privateApiUrl)).status).toBe(400);
+        });
+
+        it('does not leak discord ids or moderation flags', async () => {
+            const {body} = await get('/participants');
+            expect(Object.keys(body.data[0]).sort()).toEqual(['id', 'imageUrl', 'name', 'realm', 'votes']);
+        });
+
+        it('answers health checks, unknown routes and bad ids', async () => {
+            expect((await get('/health')).body.data).toEqual({status: 'ok'});
+            expect((await get('/nope')).status).toBe(404);
+            expect((await get('/participant/abc')).status).toBe(400);
+            expect((await fetch(apiUrl + '/participants', {method: 'POST'})).status).toBe(405);
+            expect((await fetch(apiUrl + '/participants', {method: 'OPTIONS'})).status).toBe(204);
         });
     });
 });
