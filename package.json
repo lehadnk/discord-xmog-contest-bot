@@ -2,16 +2,18 @@
   "name": "discord-xmog-contest-bot",
   "version": "0.1.0",
   "description": "The bot for handling xmog contests in discord",
-  "main": "src/index.ts",
+  "main": "build/bot.js",
   "scripts": {
     "test": "vitest run",
-    "compile": "node_modules/typescript/bin/tsc --listEmittedFiles",
+    "compile": "tsc",
     "migrate": "node_modules/db-migrate/bin/db-migrate",
-    "start": "node_modules/.bin/ts-node run.ts",
-    "console": "node_modules/.bin/ts-node console.ts",
-    "site": "node_modules/.bin/ts-node site.ts",
+    "start": "ts-node src/bot.ts",
+    "console": "ts-node src/console.ts",
+    "site": "ts-node src/api.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:all": "npm run test && npm run test:integration"
+    "test:all": "npm run test && npm run test:integration",
+    "typecheck": "tsc --noEmit",
+    "seed-demo": "ts-node scripts/seed-demo.ts"
   },
   "keywords": [
     "typescript",
@@ -27,13 +29,14 @@
     "discord.js": "^13.1.0",
     "dotenv": "^8.0.0",
     "sqlite3": "^5.0.0",
-    "typescript": "^2.9.2"
+    "typescript": "^5.9.3"
   },
   "devDependencies": {
     "@types/chai": "^4.1.7",
+    "@types/node": "^18.19.130",
     "chai": "^4.2.0",
     "testcontainers": "^10.28.0",
-    "ts-node": "^8.2.0",
+    "ts-node": "^10.9.2",
     "vitest": "^2.1.9"
   }
 }

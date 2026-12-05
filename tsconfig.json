@@ -1,29 +1,16 @@
 {
-  "compilerOptions" : {
+  "compilerOptions": {
     "alwaysStrict": true,
-    "module" : "commonjs",
-    "target" : "es2017",
-    "sourceMap" : true,
-    "outDir": "./build"
+    "module": "commonjs",
+    "target": "es2017",
+    "moduleResolution": "node",
+    "esModuleInterop": false,
+    "sourceMap": true,
+    "rootDir": "src",
+    "outDir": "build",
+    "skipLibCheck": true,
+    "types": ["node"]
   },
-  "typeRoots": [
-    "node_modules/@types"
-  ],
-  "files": [
-    "run.ts",
-    "site.ts",
-    "console.ts"
-  ],
-  "types": [
-    "mocha",
-    "node",
-    "chai",
-    "sinon",
-    "sinon-chai",
-    "discord.js",
-    "dotenv"
-  ],
-  "exclude" : [
-    "node_modules"
-  ]
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "build"]
 }

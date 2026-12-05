@@ -1,44 +1,53 @@
-# Docker
-.env.example => .env
+# xmog-contest-bot
 
-Run backend:
+Discord bot for the xmog contest + the HTTP API for the results website.
 
-`docker-compose down && docker-compose up -d`
+## Quick start
+Node 20 (`nvm use`, see `.nvmrc`). `make help` lists every command.
 
-Database will be automatically created on startup as /db/prod-db.db3
+```
+cp .env.example .env     # fill in the secrets
+make install
+make start               # the bot (src/bot.ts)
+make api                 # the website API on :9000 (src/api.ts)
+make test                # unit tests; `make test-all` also runs the Docker-based integration tests
+```
 
-Manual DB updates are not synced to container until restart
+`.env` is read from the project root (both `ts-node src/...` and the compiled `build/...` resolve `../.env`).
 
-voter_created_at field is needed to track voter user creation date.
-observable by smth like this: 
+## Layout
+```
+src/
+  bot.ts, api.ts, console.ts   entry points (bot / website API / maintenance commands)
+  commands/                    maintenance commands run via `make console CMD=<name>`
+  controllers/                 discord message -> use case
+  services/                    contest rules, discord glue, imgur client, website API, command runner
+  repositories/                `participant-repository.ts` / `vote-repository.ts` are interfaces, `db-*.ts` implement them
+  database/                    DbAdapter interface, SQLite adapter, schema
+  dto/ models/ validators/ helpers/ exceptions/
+test/                          unit/ (no Docker), integration/ (testcontainers), helpers/
+infra/                         Dockerfile, docker-compose.yml, supervisord.conf, start.sh
+scripts/                       one-off helpers (seed-demo.ts)
+migrations/, database.json     db-migrate (legacy, not used - the schema is created in src/database/schema.ts)
+```
+Conventions: kebab-case file names, PascalCase classes/interfaces/enums (no `I` prefix), camelCase everything else.
+
+## Docker
+```
+make up        # creates the external `shared` network if needed, then `docker compose -f infra/docker-compose.yml up -d`
+make logs
+make down
+```
+The compose file bind-mounts `src/`, `.env`, `db/` etc.; `infra/start.sh` runs `npm install && npm run compile` and starts bot + API under supervisord (`build/bot.js`, `build/api.js`).
+Database is created automatically as `db/prod-db.db3`. Manual DB updates are not synced to the container until restart.
+
+`voter_created_at` tracks the voter's discord account creation date:
 ```
 SELECT *, DATETIME(ROUND(voter_created_at / 1000), 'unixepoch') AS voter_created FROM votes
 ```
 
-# Debug
-modify DB path `./db/prod-db.db3` to `../db/prod-db.db3` in run.ts or site.ts
-
-`npm run compile`
-
-then run with debug build/run.js or build/site.js
-
-
-# Installation (old)
-```
-node: 12.14.1
-(npm: 6.13.4)
-(upd - had issues with this version, node 21.7.1 worked fine)
-
-npm install
-npm run compile
-node build/run.js
-node build/site.js
-node build/console.js
-
-.env.example => .env
-
-SyncParticipantMessages: update year to current year
-```
+## Debug
+`npm run compile`, then run `node build/bot.js` / `node build/api.js`.
 
 # Init SQL (sort of works)
 executed in node build/site.js

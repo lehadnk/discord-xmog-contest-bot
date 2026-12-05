@@ -1,5 +1,5 @@
-import {DiscordMessage} from "../../src/DTO/DiscordMessage";
-import {DiscordAttachment} from "../../src/DTO/DiscordAttachment";
+import {DiscordMessage} from "../../src/dto/discord-message";
+import {DiscordAttachment} from "../../src/dto/discord-attachment";
 
 export function makeMessage(over: Partial<{
     authorId: string; authorCreatedAt: string; authorName: string; serverId: string;

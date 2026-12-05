@@ -1,0 +1,37 @@
+# Run from the repository root (see `make up`):
+#   docker compose -f infra/docker-compose.yml up -d
+services:
+  xmog-discord-bot:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    container_name: xmog-backend
+
+    volumes:
+      - ../migrations:/usr/src/app/migrations
+      - ../src:/usr/src/app/src
+      - ../scripts:/usr/src/app/scripts
+      - ../.env:/usr/src/app/.env
+      - ../database.json:/usr/src/app/database.json
+      - ../package.json:/usr/src/app/package.json
+      - ../package-lock.json:/usr/src/app/package-lock.json
+      - ../tsconfig.json:/usr/src/app/tsconfig.json
+      - ../db:/usr/src/app/db
+      - ./start.sh:/usr/src/app/start.sh
+      - ./supervisord.conf:/etc/supervisor/conf.d/supervisord.conf
+      - discord-bot-node-modules:/usr/src/app/node_modules
+      - discord-bot-build:/usr/src/app/build
+
+    networks:
+      - shared
+
+    ports:
+      - "9000:9000"
+
+volumes:
+  discord-bot-node-modules:
+  discord-bot-build:
+
+networks:
+  shared:
+    external: true
